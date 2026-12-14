@@ -156,6 +156,30 @@ Khi chạy 1 Server + 4 tiến trình `client_agent.py` độc lập trong 20 v�
   - Client 4 Round-1 payload: `599,587 B` (Sparse JSON) so với `2,537,646 B` (Legacy Dense JSON) — **giảm 76.37%**; khi nén GZip còn `246,173 B` (**giảm 90.30%**).
   - Tổng lưu lượng 20 vòng (4 Clients): Upload `73,653,124 B` (~70.24 MB), Download `174,514,172 B` (~166.43 MB), thời gian chạy toàn phiên `28.12s`.
 
+### 4.5. Thực Nghiệm Cụm Phân Tán Thực Tế Trên 5 Azure VMs (WAN Multi-Region)
+
+Thay vì chỉ mô phỏng nhiều tiến trình trên 1 máy, hệ thống đã được triển khai cô lập hoàn toàn trên **5 Azure VMs tách biệt** (Server VM không chứa `client_{k}.db` hay `test.db`; mỗi Client VM chỉ giữ đúng `client_{k}.db` và `client_{k}_test.db` của riêng mình):
+
+| Node | Azure VM & Region | Cấu hình | Public IP | HTTP RTT → Server (`japaneast`) |
+| :--- | :--- | :--- | :--- | :---: |
+| **Central Server** | `vm-is211-server` (`japaneast`) | `Standard_D2s_v4` (2 vCPU, 8 GB) | `20.46.160.184` | — |
+| **Client 1 (45%)** | `vm-is211-client-1` (`eastasia`) | `Standard_B2ls_v2` (2 vCPU, 4 GB) | `20.205.61.113` | `48.55 ms` (48.44–48.78 ms) |
+| **Client 2 (30%)** | `vm-is211-client-2` (`eastasia`) | `Standard_B2ls_v2` (2 vCPU, 4 GB) | `13.70.57.32` | `48.13 ms` (47.86–48.46 ms) |
+| **Client 3 (18%)** | `vm-is211-client-3` (`koreacentral`) | `Standard_B2ls_v2` (2 vCPU, 4 GB) | `20.196.220.230` | `24.77 ms` (24.45–25.91 ms) |
+| **Client 4 (7%)** | `vm-is211-client-4` (`koreacentral`) | `Standard_B2ls_v2` (2 vCPU, 4 GB) | `20.196.195.240` | `26.56 ms` (26.38–26.76 ms) |
+
+Kết quả chạy thực tế 20 vòng trên WAN (lưu tại `orchestrator/logs/azure_5vm/azure_5vm_metrics.json` và `orchestrator/logs/azure_5vm_dp/azure_5vm_dp_metrics.json`):
+
+| Cấu hình chạy thực tế trên 5 VMs | Client 1<br>RMSE (MAE) | Client 2<br>RMSE (MAE) | Client 3<br>RMSE (MAE) | Client 4 (7%)<br>RMSE (MAE) | Global Test<br>RMSE (MAE) | Client 4 Upload<br>(20 vòng) | Total Upload / Download<br>(20 vòng) | Thời gian<br>(max client) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Fed-LCCF (Optimized, Sparse, No DP)** | 0.9034 (0.7048) | 0.9213 (0.7211) | 0.9666 (0.7515) | 0.9313 (0.7276) | **0.9224** (**0.7197**) | **11,918,944 B** | `73,654,028 B` / `174,509,304 B` | `42.34 s` |
+| **Fed-LCCF + DP (Dense, $\sigma_V=0.05, C=1.0, \tau=5.0$)** | 0.9332 (0.7278) | 0.9569 (0.7473) | 0.9812 (0.7663) | 0.9534 (0.7451) | **0.9505** (**0.7418**) | 24,201,035 B | `96,640,379 B` / `171,833,544 B` | `42.42 s` |
+
+> **Nhận xét triển khai WAN thực tế**:
+> - Hội tụ trên 5 VM liên vùng khớp sát mô phỏng cục bộ (`0.9224` vs `0.9220` với bản không DP; `0.9505` vs `0.9494` ở DP Regime B `sigma=0.05, tau=5.0`).
+> - Sparse Upload giảm băng thông upload 20 vòng của Client 4 xuống còn **50.7%** (`11,918,944 B` vs `24,201,035 B` dense) với tổng thời gian 20 vòng qua WAN chỉ `42.34s`.
+> - Xác minh API CineFed `/api/v1/model/info` trên Server VM sau Round 20: trạng thái `source="live"`, `phase=3`, `15` communities (`modularity=0.4736`) ở cấu hình baseline và `23` communities (`modularity=0.5265`) ở cấu hình DP.
+
 ---
 
 ## 5. Hướng Dẫn Chạy Nhanh
@@ -184,4 +208,5 @@ docker compose --profile full up --build
 
 ### Cách 3: Tài liệu triển khai chi tiết
 * Vận hành cục bộ & Docker: `docs/local_execution.md`
+* Triển khai cụm phân tán trên Azure VMs: `docs/azure_vm_deployment.md`
 * Triển khai phân tán đa máy ảo trên Microsoft Azure: `docs/azure_vm_deployment.md`

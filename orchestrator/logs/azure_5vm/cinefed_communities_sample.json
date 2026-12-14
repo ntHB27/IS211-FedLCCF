@@ -1,0 +1,14 @@
+{
+  "num_communities": 15,
+  "model_info": {
+    "trained": true,
+    "source": "live",
+    "round": 20,
+    "phase": 3,
+    "num_items": 1682,
+    "latent_dim": 32,
+    "num_communities": 15,
+    "modularity": 0.4736,
+    "observed_items": 1655
+  }
+}
