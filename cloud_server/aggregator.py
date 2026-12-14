@@ -27,7 +27,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
 
-from fedlccf_prototype.cloud_server.leiden_engine import (
+from cloud_server.leiden_engine import (
     DEFAULT_K_NEIGHBORS,
     DEFAULT_LATENT_DIM,
     DEFAULT_LEIDEN_ITERATIONS,
@@ -210,6 +210,8 @@ class FederatedAggregator:
         self._bias_centroids: Optional[Dict[int, float]] = None
         self._num_communities: Optional[int] = None
         self._clustering_metadata: Optional[Dict[str, Any]] = None
+        # Aggregated per-item interaction counts from the latest round (public popularity signal)
+        self._item_popularity: np.ndarray = np.zeros(self.num_items, dtype=np.float32)
 
     # --------------------------------------------------------------------------
     # Factor Retrieval & State Inspection
@@ -262,6 +264,12 @@ class FederatedAggregator:
         """Detailed Leiden clustering metadata (modularity, sizes, etc.)."""
         with self._lock:
             return self._clustering_metadata
+
+    @property
+    def item_popularity(self) -> np.ndarray:
+        """Total interaction counts per item summed across clients in the latest round."""
+        with self._lock:
+            return self._item_popularity.copy()
 
     def get_global_factors(self, round_num: Optional[int] = None) -> Optional[np.ndarray]:
         """Get a copy of global posterior item factors for round_num (or current round)."""
@@ -566,6 +574,7 @@ class FederatedAggregator:
 
             total_counts = np.sum(all_counts, axis=0)
             observed_mask = total_counts > 0.0
+            self._item_popularity = total_counts.astype(np.float32).copy()
 
             prev_factors = self._global_factors.copy()
             prev_raw = self._raw_factors.copy()
@@ -871,3 +880,4 @@ class FederatedAggregator:
             self._bias_centroids = None
             self._num_communities = None
             self._clustering_metadata = None
+            self._item_popularity = np.zeros(self.num_items, dtype=np.float32)

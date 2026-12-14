@@ -8,7 +8,7 @@ Central aggregation server subsystem featuring:
 - FastAPI REST service endpoints (app, create_app).
 """
 
-from fedlccf_prototype.cloud_server.aggregator import (
+from cloud_server.aggregator import (
     DEFAULT_GAMMA,
     DEFAULT_GAMMA_DECAY,
     DEFAULT_INIT_SCALE,
@@ -23,18 +23,18 @@ from fedlccf_prototype.cloud_server.aggregator import (
     PHASE_WARMUP,
     SUPPORTED_SERVER_OPTIMIZERS,
 )
-from fedlccf_prototype.cloud_server.barrier import (
+from cloud_server.barrier import (
     DEFAULT_EXPECTED_CLIENTS,
     RoundBarrierManager,
 )
-from fedlccf_prototype.cloud_server.leiden_engine import (
+from cloud_server.leiden_engine import (
     DEFAULT_K_NEIGHBORS,
     DEFAULT_LEIDEN_ITERATIONS,
     DEFAULT_LEIDEN_OBJECTIVE,
     LeidenClusteringEngine,
     SUPPORTED_LEIDEN_OBJECTIVES,
 )
-from fedlccf_prototype.cloud_server.server import (
+from cloud_server.server import (
     FactorUploadRequest,
     FactorUploadResponse,
     GlobalFactorsResponse,

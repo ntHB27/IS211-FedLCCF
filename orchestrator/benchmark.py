@@ -39,14 +39,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-# Ensure prototype root is in sys.path
+# Ensure repo root is in sys.path
 _CURRENT_DIR = Path(__file__).resolve().parent
 _PROTOTYPE_DIR = _CURRENT_DIR.parent
-_WORKSPACE_ROOT = _PROTOTYPE_DIR.parent
+_WORKSPACE_ROOT = _PROTOTYPE_DIR
 if str(_WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(_WORKSPACE_ROOT))
 
-from fedlccf_prototype.client_ml.local_mf import (
+from client_ml.local_mf import (
     DEFAULT_EPOCHS_PER_ROUND,
     DEFAULT_INIT_SCALE,
     DEFAULT_LAMBDA_ANCHOR,
@@ -56,17 +56,17 @@ from fedlccf_prototype.client_ml.local_mf import (
     DEFAULT_NUM_USERS,
     MatrixFactorization,
 )
-from fedlccf_prototype.cloud_server.aggregator import (
+from cloud_server.aggregator import (
     DEFAULT_GAMMA,
     DEFAULT_GAMMA_DECAY,
     FederatedAggregator,
 )
-from fedlccf_prototype.data.client_data_loader import ClientDataLoader
-from fedlccf_prototype.orchestrator.baselines import (
+from data.client_data_loader import ClientDataLoader
+from orchestrator.baselines import (
     CentralizedBiasedMFBaseline,
     CentralizedLCCFBaseline,
 )
-from fedlccf_prototype.orchestrator.evaluator import Evaluator
+from orchestrator.evaluator import Evaluator
 
 logger = logging.getLogger("fedlccf.benchmark")
 
@@ -200,6 +200,7 @@ class BenchmarkRunner:
         shared_init_factors: Optional[np.ndarray] = None,
         dp_noise_sigma: float = 0.0,
         dp_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
         use_biases: bool = False,
         lambda_anchor: float = DEFAULT_LAMBDA_ANCHOR,
         enable_user_community_bias: bool = True,
@@ -225,6 +226,7 @@ class BenchmarkRunner:
                 enable_user_community_bias=enable_user_community_bias,
                 dp_clip_norm=dp_clip_norm,
                 dp_noise_sigma=dp_noise_sigma,
+                dp_count_sigma=dp_count_sigma,
                 random_state=self.seed + cid,
                 init_scale=self.init_scale,
                 use_biases=use_biases,
@@ -418,6 +420,8 @@ class BenchmarkRunner:
         server_momentum: float,
         dp_noise_sigma: float = 0.0,
         dp_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
+        sparse_upload: bool = True,
         record_telemetry: bool = False,
     ) -> Tuple[List[Dict[str, Any]], FederatedAggregator]:
         """Execute a configured Fed-LCCF run with exact distributed-parity re-clustering timing."""
@@ -433,6 +437,7 @@ class BenchmarkRunner:
             shared_init_factors=shared_v0,
             dp_noise_sigma=dp_noise_sigma,
             dp_clip_norm=dp_clip_norm,
+            dp_count_sigma=dp_count_sigma,
             use_biases=use_biases,
             lambda_anchor=lambda_anchor,
             enable_user_community_bias=enable_user_community_bias,
@@ -498,7 +503,7 @@ class BenchmarkRunner:
             for cid in range(1, 5):
                 u, i, ratings = self._cached_samples[cid]
                 models[cid].fit(u, i, ratings, epochs=epochs_per_round, shuffle=True, round_num=r)
-                uploads[cid] = models[cid].get_upload_payload_dict(round_num=r, client_id=cid, sparse=True)
+                uploads[cid] = models[cid].get_upload_payload_dict(round_num=r, client_id=cid, sparse=sparse_upload)
 
             global_factors = aggregator.aggregate_round(r, uploads)
             training_factors = aggregator.get_training_factors(r)
@@ -590,6 +595,8 @@ class BenchmarkRunner:
         self,
         dp_noise_sigma: float = 0.0,
         dp_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
+        sparse_upload: bool = True,
         scenario_name: str = "Fed-LCCF",
         record_telemetry: bool = True,
     ) -> List[Dict[str, Any]]:
@@ -616,6 +623,8 @@ class BenchmarkRunner:
             server_momentum=self.server_momentum,
             dp_noise_sigma=dp_noise_sigma,
             dp_clip_norm=dp_clip_norm,
+            dp_count_sigma=dp_count_sigma,
+            sparse_upload=sparse_upload,
             record_telemetry=record_telemetry,
         )
         return records
@@ -1094,7 +1103,7 @@ class BenchmarkRunner:
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """Parse CLI arguments for benchmark."""
     parser = argparse.ArgumentParser(
-        prog="python -m fedlccf_prototype.orchestrator.benchmark",
+        prog="python -m orchestrator.benchmark",
         description="Fed-LCCF Comparative Benchmark, Ablation & Convergence Plotter",
     )
     parser.add_argument("--rounds", type=int, default=DEFAULT_ROUNDS, help="Number of rounds (default: 20)")
@@ -1111,9 +1120,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--server-momentum", type=float, default=DEFAULT_OPT_SERVER_MOMENTUM)
     parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
     parser.add_argument("--data-dir", type=str, default=None, help="Directory containing client SQLite databases")
-    parser.add_argument("--output-csv", type=str, default=None, help="Output CSV path (default: fedlccf_prototype/benchmark_results.csv)")
-    parser.add_argument("--output-full-csv", type=str, default=None, help="Output 7-model CSV path (default: fedlccf_prototype/benchmark_full_results.csv)")
-    parser.add_argument("--output-plot", type=str, default=None, help="Output PNG plot path (default: fedlccf_prototype/convergence_plot.png)")
+    parser.add_argument("--output-csv", type=str, default=None, help="Output CSV path (default: benchmark_results.csv)")
+    parser.add_argument("--output-full-csv", type=str, default=None, help="Output 7-model CSV path (default: benchmark_full_results.csv)")
+    parser.add_argument("--output-plot", type=str, default=None, help="Output PNG plot path (default: convergence_plot.png)")
     parser.add_argument("--legacy-only", action="store_true", help="Run only the 3-scenario run_all() instead of the full 7-model + ablation + DP suite")
     parser.add_argument("--skip-plot", action="store_true", help="Skip generating the PNG plot")
     parser.add_argument("--plot-only", action="store_true", help="Re-generate plot from existing CSV without re-running training")

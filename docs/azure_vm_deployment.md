@@ -129,10 +129,10 @@ cd FedLCCF
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -r fedlccf_prototype/requirements.txt
+pip install -r requirements.txt
 ```
 
-*(Lưu ý: Central Server VM chỉ cần mã nguồn `fedlccf_prototype/` để chạy aggregation; không cần chứa dữ liệu đánh giá của các client trên Server VM).*
+*(Lưu ý: Central Server VM chỉ cần mã nguồn máy chủ và `cloud_server/` để chạy aggregation; không cần chứa dữ liệu đánh giá của các client trên Server VM).*
 
 ---
 
@@ -171,7 +171,7 @@ Environment="LEIDEN_ITERATIONS=5"
 Environment="RECLUSTER_INTERVAL=5"
 Environment="SERVER_OPTIMIZER=fedavgm"
 Environment="SERVER_MOMENTUM=0.25"
-ExecStart=/home/azureuser/FedLCCF/.venv/bin/python -m fedlccf_prototype.cloud_server.server --host 0.0.0.0 --port 8000 --clients 4 --seed 42 --init-scale 0.01 --gamma 10.0 --gamma-decay 0.88 --bias-gamma 4.0 --leiden-objective rb --leiden-resolution 1.5 --leiden-iterations 5 --recluster-interval 5 --server-optimizer fedavgm --server-momentum 0.25 --total-rounds 20
+ExecStart=/home/azureuser/IS211-FedLCCF/.venv/bin/python -m cloud_server.server --host 0.0.0.0 --port 8000 --clients 4 --seed 42 --init-scale 0.01 --gamma 10.0 --gamma-decay 0.88 --bias-gamma 4.0 --leiden-objective rb --leiden-resolution 1.5 --leiden-iterations 5 --recluster-interval 5 --server-optimizer fedavgm --server-momentum 0.25 --total-rounds 20
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=65536
@@ -203,7 +203,7 @@ curl http://<AZURE_SERVER_PUBLIC_IP>:8000/health
 ### 6.1. Nguyên tắc phân phối dữ liệu cho từng Client VM
 Tại máy chuẩn bị dữ liệu (trước khi tách sang 4 VM), chạy:
 ```bash
-python fedlccf_prototype/data/preprocess_data.py
+python data/preprocess_data.py
 ```
 
 Sau đó sao chép **riêng từng cặp SQLite** sang đúng máy trạm / VM tương ứng qua `scp` (tuyệt đối **không sao chép `test.db`** hay cơ sở dữ liệu của client khác sang Client VM):
@@ -215,9 +215,9 @@ Sau đó sao chép **riêng từng cặp SQLite** sang đúng máy trạm / VM t
 Ví dụ sao chép an toàn sang Client VM 4:
 ```bash
 scp -i ~/.ssh/azure_fedlccf \
-  fedlccf_prototype/data/client_4.db \
-  fedlccf_prototype/data/client_4_test.db \
-  azureuser@<CLIENT_4_VM_IP>:/home/azureuser/FedLCCF/fedlccf_prototype/data/
+  data/client_4.db \
+  data/client_4_test.db \
+  azureuser@<CLIENT_4_VM_IP>:/home/azureuser/IS211-FedLCCF/data/
 ```
 
 ### 6.2. Lệnh khởi chạy từng Client Agent từ xa
@@ -225,11 +225,11 @@ Mỗi Client VM kích hoạt `.venv` và chạy lệnh tương ứng với `--se
 
 #### Client 1 (45% — 36,000 train / 9,000 test):
 ```bash
-python -m fedlccf_prototype.client_ml.client_agent \
+python -m client_ml.client_agent \
   --client-id 1 \
-  --db-path fedlccf_prototype/data/client_1.db \
-  --test-db-path fedlccf_prototype/data/client_1_test.db \
-  --telemetry-out fedlccf_prototype/orchestrator/logs/client_1_telemetry.json \
+  --db-path data/client_1.db \
+  --test-db-path data/client_1_test.db \
+  --telemetry-out orchestrator/logs/client_1_telemetry.json \
   --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
@@ -246,11 +246,11 @@ python -m fedlccf_prototype.client_ml.client_agent \
 
 #### Client 2 (30% — 24,000 train / 6,004 test):
 ```bash
-python -m fedlccf_prototype.client_ml.client_agent \
+python -m client_ml.client_agent \
   --client-id 2 \
-  --db-path fedlccf_prototype/data/client_2.db \
-  --test-db-path fedlccf_prototype/data/client_2_test.db \
-  --telemetry-out fedlccf_prototype/orchestrator/logs/client_2_telemetry.json \
+  --db-path data/client_2.db \
+  --test-db-path data/client_2_test.db \
+  --telemetry-out orchestrator/logs/client_2_telemetry.json \
   --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
@@ -267,11 +267,11 @@ python -m fedlccf_prototype.client_ml.client_agent \
 
 #### Client 3 (18% — 14,400 train / 3,595 test):
 ```bash
-python -m fedlccf_prototype.client_ml.client_agent \
+python -m client_ml.client_agent \
   --client-id 3 \
-  --db-path fedlccf_prototype/data/client_3.db \
-  --test-db-path fedlccf_prototype/data/client_3_test.db \
-  --telemetry-out fedlccf_prototype/orchestrator/logs/client_3_telemetry.json \
+  --db-path data/client_3.db \
+  --test-db-path data/client_3_test.db \
+  --telemetry-out orchestrator/logs/client_3_telemetry.json \
   --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
@@ -288,11 +288,11 @@ python -m fedlccf_prototype.client_ml.client_agent \
 
 #### Client 4 (7% Cold-Start — 5,600 train / 1,401 test):
 ```bash
-python -m fedlccf_prototype.client_ml.client_agent \
+python -m client_ml.client_agent \
   --client-id 4 \
-  --db-path fedlccf_prototype/data/client_4.db \
-  --test-db-path fedlccf_prototype/data/client_4_test.db \
-  --telemetry-out fedlccf_prototype/orchestrator/logs/client_4_telemetry.json \
+  --db-path data/client_4.db \
+  --test-db-path data/client_4_test.db \
+  --telemetry-out orchestrator/logs/client_4_telemetry.json \
   --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
@@ -311,7 +311,7 @@ python -m fedlccf_prototype.client_ml.client_agent \
 
 ### 6.3. Kiểm thử 4 Clients đồng thời từ 1 máy bằng Orchestrator (Chế độ `clients-only`)
 ```bash
-python -m fedlccf_prototype.orchestrator.run_simulation \
+python -m orchestrator.run_simulation \
   --mode clients-only \
   --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
@@ -332,7 +332,7 @@ sudo apt install -y docker.io docker-compose-v2
 sudo usermod -aG docker $USER
 # Đăng xuất SSH và đăng nhập lại
 
-cd /home/azureuser/FedLCCF/fedlccf_prototype
+cd /home/azureuser/IS211-FedLCCF
 docker compose up -d server
 docker compose ps
 docker compose logs -f server

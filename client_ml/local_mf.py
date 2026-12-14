@@ -107,6 +107,9 @@ class MatrixFactorization:
         Per-round exponential learning rate decay factor (default: 1.0).
     dp_bias_clip_norm : Optional[float]
         Optional L1/abs clipping bound for item biases b_i under Differential Privacy.
+    dp_count_sigma : float
+        Optional Gaussian noise standard deviation (in interaction-count units) added once
+        to the uploaded per-item counts n_k (default: 0.0, disabled).
     """
 
     def __init__(
@@ -132,6 +135,7 @@ class MatrixFactorization:
         fedprox_mu: float = 0.0,
         lr_decay: float = 1.0,
         dp_bias_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
     ) -> None:
         self.num_users = int(num_users)
         self.num_items = int(num_items)
@@ -148,6 +152,7 @@ class MatrixFactorization:
             float(dp_bias_clip_norm) if dp_bias_clip_norm is not None and dp_bias_clip_norm > 0 else None
         )
         self.dp_noise_sigma = max(0.0, float(dp_noise_sigma))
+        self.dp_count_sigma = max(0.0, float(dp_count_sigma))
         self.random_state = random_state
         self.init_scale = float(init_scale)
         self.use_biases = bool(use_biases)
@@ -198,6 +203,7 @@ class MatrixFactorization:
         # Item interaction counts n_{k, i} and precomputed inverse counts 1 / max(n_{k, i}, 1)
         self._interaction_counts: np.ndarray = np.zeros(self.num_items, dtype=np.uint32)
         self._inv_counts: np.ndarray = np.ones(self.num_items, dtype=np.float32)
+        self._noisy_counts_cache: Optional[np.ndarray] = None
 
         # Phase 3 Leiden Community structures & Private User-Community Bias
         self._community_map: Optional[Dict[int, int]] = None
@@ -369,6 +375,7 @@ class MatrixFactorization:
             raise ValueError(f"Invalid interaction counts shape {c.shape}; expected ({self.num_items},)")
         self._interaction_counts = c.copy()
         self._inv_counts = (1.0 / np.maximum(c.astype(np.float32), 1.0)).astype(np.float32)
+        self._noisy_counts_cache = None
 
     def get_interaction_counts(self) -> np.ndarray:
         """Return a copy of the interaction counts vector n_k."""
@@ -887,7 +894,7 @@ class MatrixFactorization:
     def _export_sanitized_item_factors(self) -> np.ndarray:
         """
         Return a defensive copy of item factors V_k with optional L2 norm clipping
-        and calibrated Gaussian Differential Privacy noise applied to observed rows.
+        and calibrated Gaussian Differential Privacy noise applied to all rows.
         """
         v_export = self._item_factors.copy()
 
@@ -897,27 +904,19 @@ class MatrixFactorization:
             v_export = (v_export * scale).astype(np.float32)
 
         if self.dp_noise_sigma > 0.0:
-            obs_mask = self._interaction_counts > 0
-            if np.any(obs_mask):
-                noise = self.rng.normal(
-                    loc=0.0,
-                    scale=self.dp_noise_sigma,
-                    size=(int(np.sum(obs_mask)), self.latent_dim),
-                ).astype(np.float32)
-                v_export[obs_mask] += noise
-            else:
-                v_export += self.rng.normal(
-                    loc=0.0,
-                    scale=self.dp_noise_sigma,
-                    size=v_export.shape,
-                ).astype(np.float32)
+            # Perturb every row so unrated items are indistinguishable from rated ones
+            v_export += self.rng.normal(
+                loc=0.0,
+                scale=self.dp_noise_sigma,
+                size=v_export.shape,
+            ).astype(np.float32)
 
         return v_export
 
     def _export_sanitized_item_biases(self) -> np.ndarray:
         """
         Return a defensive copy of item biases b_i with optional magnitude clipping
-        and calibrated Gaussian Differential Privacy noise applied to observed items.
+        and calibrated Gaussian Differential Privacy noise applied to all items.
         """
         b_export = self._item_biases.copy()
         clip_bound = self.dp_bias_clip_norm if self.dp_bias_clip_norm is not None else self.dp_clip_norm
@@ -925,22 +924,27 @@ class MatrixFactorization:
             b_export = np.clip(b_export, -clip_bound, clip_bound).astype(np.float32)
 
         if self.dp_noise_sigma > 0.0:
-            obs_mask = self._interaction_counts > 0
-            if np.any(obs_mask):
-                noise = self.rng.normal(
-                    loc=0.0,
-                    scale=self.dp_noise_sigma,
-                    size=int(np.sum(obs_mask)),
-                ).astype(np.float32)
-                b_export[obs_mask] += noise
-            else:
-                b_export += self.rng.normal(
-                    loc=0.0,
-                    scale=self.dp_noise_sigma,
-                    size=b_export.shape,
-                ).astype(np.float32)
+            b_export += self.rng.normal(
+                loc=0.0,
+                scale=self.dp_noise_sigma,
+                size=b_export.shape,
+            ).astype(np.float32)
 
         return b_export
+
+    def _export_item_counts(self) -> np.ndarray:
+        """
+        Return item interaction counts n_k to upload, optionally protected with
+        Gaussian noise (dp_count_sigma) drawn once and cached to prevent multi-round averaging.
+        """
+        if self.dp_count_sigma <= 0.0:
+            return self._interaction_counts.copy()
+        if self._noisy_counts_cache is None:
+            noisy = self._interaction_counts.astype(np.float64) + self.rng.normal(
+                0.0, self.dp_count_sigma, size=self.num_items
+            )
+            self._noisy_counts_cache = np.clip(np.rint(noisy), 0, None).astype(np.uint32)
+        return self._noisy_counts_cache.copy()
 
     def get_upload_payload(self) -> Tuple[np.ndarray, np.ndarray, int, float]:
         """
@@ -952,7 +956,7 @@ class MatrixFactorization:
         """
         return (
             self._export_sanitized_item_factors(),
-            self._interaction_counts.copy(),
+            self._export_item_counts(),
             int(self._num_samples),
             float(self._latest_loss),
         )
@@ -984,6 +988,7 @@ class MatrixFactorization:
         """
         cid = client_id if client_id is not None else (self.client_id if self.client_id is not None else 1)
         v_export = self._export_sanitized_item_factors()
+        counts_export = self._export_item_counts()
         send_biases = self.use_biases if include_biases is None else bool(include_biases)
         b_export = self._export_sanitized_item_biases() if send_biases else None
 
@@ -996,7 +1001,7 @@ class MatrixFactorization:
                 "num_items": int(self.num_items),
                 "observed_indices": obs_idx.astype(int).tolist(),
                 "sparse_item_factors": v_export[obs_idx].tolist(),
-                "sparse_item_counts": [int(c) for c in self._interaction_counts[obs_idx].tolist()],
+                "sparse_item_counts": [int(c) for c in counts_export[obs_idx].tolist()],
                 "num_samples": int(self._num_samples),
                 "local_loss": float(self._latest_loss),
             }
@@ -1004,7 +1009,7 @@ class MatrixFactorization:
                 payload["sparse_item_biases"] = [float(x) for x in b_export[obs_idx].tolist()]
         else:
             v_list = v_export.tolist()
-            n_list = [int(c) for c in self._interaction_counts.tolist()]
+            n_list = [int(c) for c in counts_export.tolist()]
             payload = {
                 "client_id": int(cid),
                 "round": int(round_num),

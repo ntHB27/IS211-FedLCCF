@@ -147,6 +147,7 @@ class LocalSimulationOrchestrator:
         sparse_upload: bool = False,
         dp_sigma: float = 0.0,
         dp_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
     ) -> None:
         self.rounds = int(rounds)
         self.clients = int(clients)
@@ -188,11 +189,12 @@ class LocalSimulationOrchestrator:
         self.sparse_upload = bool(sparse_upload)
         self.dp_sigma = float(dp_sigma)
         self.dp_clip_norm = float(dp_clip_norm) if dp_clip_norm is not None else None
+        self.dp_count_sigma = float(dp_count_sigma)
 
         # Path resolutions
         self.orchestrator_dir = Path(__file__).resolve().parent
         self.prototype_root = self.orchestrator_dir.parent
-        self.workspace_root = self.prototype_root.parent
+        self.workspace_root = self.prototype_root
 
         self.data_dir = Path(data_dir).resolve() if data_dir else self.prototype_root / "data"
         self.log_dir = Path(log_dir).resolve() if log_dir else self.orchestrator_dir / "logs"
@@ -252,7 +254,7 @@ class LocalSimulationOrchestrator:
                 if not db_path.exists():
                     raise FileNotFoundError(
                         f"Database for client {cid} missing at {db_path}. "
-                        "Run 'python fedlccf_prototype/data/preprocess_data.py' first."
+                        "Run 'python data/preprocess_data.py' first."
                     )
 
         self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -411,6 +413,8 @@ class LocalSimulationOrchestrator:
                 cmd.extend(["--dp_sigma", str(self.dp_sigma)])
             if self.dp_clip_norm is not None:
                 cmd.extend(["--dp_clip_norm", str(self.dp_clip_norm)])
+            if self.dp_count_sigma > 0.0:
+                cmd.extend(["--dp_count_sigma", str(self.dp_count_sigma)])
 
             proc = subprocess.Popen(
                 cmd,
@@ -777,7 +781,7 @@ class LocalSimulationOrchestrator:
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """Parse CLI arguments for run_simulation."""
     parser = argparse.ArgumentParser(
-        prog="python -m fedlccf_prototype.orchestrator.run_simulation",
+        prog="python -m orchestrator.run_simulation",
         description="Fed-LCCF Local Multi-Process Simulation Orchestrator",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -824,6 +828,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--poll-timeout", type=float, default=120.0, help="Client polling timeout in seconds")
     parser.add_argument("--sparse-upload", action="store_true", help="Enable sparse client uploads (observed items only)")
     parser.add_argument("--dp-sigma", type=float, default=0.0, help="Differential Privacy Gaussian noise sigma")
+    parser.add_argument("--dp-count-sigma", type=float, default=0.0, help="DP Gaussian noise sigma (count units) for uploaded item counts")
     parser.add_argument("--dp-clip-norm", type=float, default=None, help="Differential Privacy L2 clipping norm")
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose debug logging")
     return parser.parse_args(argv)
@@ -875,6 +880,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sparse_upload=args.sparse_upload,
         dp_sigma=args.dp_sigma,
         dp_clip_norm=args.dp_clip_norm,
+        dp_count_sigma=args.dp_count_sigma,
     )
     return orc.run()
 

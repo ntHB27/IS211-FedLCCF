@@ -93,7 +93,7 @@ source .venv/bin/activate
 
 ```bash
 python -m pip install --upgrade pip
-pip install -r fedlccf_prototype/requirements.txt
+pip install -r requirements.txt
 ```
 
 Các thư viện cốt lõi bao gồm:
@@ -110,12 +110,12 @@ Hệ thống sử dụng tập dữ liệu **MovieLens 100K** gồm 100,000 lư�
 
 ### 4.1. Lệnh thực thi tiền xử lý
 ```bash
-python fedlccf_prototype/data/preprocess_data.py
+python data/preprocess_data.py
 ```
 
 Hoặc chỉ định thư mục tùy chỉnh:
 ```bash
-python fedlccf_prototype/data/preprocess_data.py --raw-data-dir ./ml-100k --output-dir ./fedlccf_prototype/data --seed 42
+python data/preprocess_data.py --raw-data-dir ./ml-100k --output-dir ./data --seed 42
 ```
 
 ### 4.2. Cấu trúc các tệp SQLite được tạo ra
@@ -142,12 +142,12 @@ Bộ điều phối `run_simulation.py` tự động khởi chạy 1 FastAPI Ser
 
 ### 5.1. Chạy thử nghiệm nhanh (Quick Smoke Test - 5 Rounds)
 ```powershell
-.\.venv\Scripts\python.exe -m fedlccf_prototype.orchestrator.run_simulation --rounds 5 --port 8000 --clean-logs --sparse-upload
+.\.venv\Scripts\python.exe -m orchestrator.run_simulation --rounds 5 --port 8000 --clean-logs --sparse-upload
 ```
 
 ### 5.2. Chạy mô phỏng đầy đủ (Full 20 Rounds — Cấu hình chuẩn Fed-LCCF Optimized)
 ```powershell
-.\.venv\Scripts\python.exe -m fedlccf_prototype.orchestrator.run_simulation --rounds 20 --port 8000 --clean-logs --sparse-upload
+.\.venv\Scripts\python.exe -m orchestrator.run_simulation --rounds 20 --port 8000 --clean-logs --sparse-upload
 ```
 
 Kết quả mong đợi sau 20 vòng khớp chính xác với `benchmark.py`:
@@ -190,13 +190,13 @@ Kết quả mong đợi sau 20 vòng khớp chính xác với `benchmark.py`:
 
 ### 5.4. Chạy Benchmark 7 mô hình, Ablation & DP Sweep
 ```powershell
-.\.venv\Scripts\python.exe -m fedlccf_prototype.orchestrator.benchmark
+.\.venv\Scripts\python.exe -m orchestrator.benchmark
 ```
 Lệnh này xuất ra:
-- `fedlccf_prototype/benchmark_results.csv` (60 dòng tương thích chuẩn E2E)
-- `fedlccf_prototype/benchmark_full_results.csv` (102 dòng đầy đủ 7 mô hình + Cold/Rare RMSE)
-- `fedlccf_prototype/ablation_summary.json` (7 mô hình, Ablation 4 biến thể, DP Sweep, Leiden & Bandwidth)
-- `fedlccf_prototype/convergence_plot.png` (biểu đồ hội tụ 300 DPI)
+- `benchmark_results.csv` (60 dòng tương thích chuẩn E2E)
+- `benchmark_full_results.csv` (102 dòng đầy đủ 7 mô hình + Cold/Rare RMSE)
+- `ablation_summary.json` (7 mô hình, Ablation 4 biến thể, DP Sweep, Leiden & Bandwidth)
+- `convergence_plot.png` (biểu đồ hội tụ 300 DPI)
 
 ---
 
@@ -206,15 +206,14 @@ Lệnh này xuất ra:
 Đảm bảo Docker Engine đang ở trạng thái **Running**.
 
 ### 6.2. Khởi chạy toàn bộ mô phỏng 5 containers (Server + 4 Clients)
-Tại thư mục `fedlccf_prototype/`:
+Tại thư mục gốc `IS211-FedLCCF/`:
 ```bash
-cd fedlccf_prototype
 docker compose --profile full up --build
 ```
 Khi chạy lệnh này:
 1. Container `fedlccf-server` khởi động với đầy đủ cấu hình tối ưu (`--leiden-objective rb --leiden-resolution 1.5 --recluster-interval 5 --server-optimizer fedavgm --server-momentum 0.25 --bias-gamma 4.0`).
 2. Healthcheck kiểm tra `/health` đến khi `healthy`.
-3. 4 containers `fedlccf-client-1` .. `fedlccf-client-4` tự động khởi chạy với seed riêng biệt (`43, 44, 45, 46`), sử dụng `--test_db_path /app/fedlccf_prototype/data/client_{k}_test.db`, `--sparse_upload`, và ghi telemetry ra `/app/fedlccf_prototype/orchestrator/logs/client_{k}_telemetry.json`.
+3. 4 containers `fedlccf-client-1` .. `fedlccf-client-4` tự động khởi chạy với seed riêng biệt (`43, 44, 45, 46`), sử dụng `--test_db_path /app/data/client_{k}_test.db`, `--sparse_upload`, và ghi telemetry ra `/app/orchestrator/logs/client_{k}_telemetry.json`.
 
 ### 6.3. Chạy riêng lẻ Server bằng Docker
 ```bash
@@ -223,11 +222,11 @@ docker compose logs -f server
 ```
 Sau đó chạy thủ công từng client trên máy chủ hoặc máy trạm khác:
 ```bash
-python -m fedlccf_prototype.client_ml.client_agent \
+python -m client_ml.client_agent \
   --client-id 1 \
-  --db-path fedlccf_prototype/data/client_1.db \
-  --test-db-path fedlccf_prototype/data/client_1_test.db \
-  --telemetry-out fedlccf_prototype/orchestrator/logs/client_1_telemetry.json \
+  --db-path data/client_1.db \
+  --test-db-path data/client_1_test.db \
+  --telemetry-out orchestrator/logs/client_1_telemetry.json \
   --server-url http://127.0.0.1:8000 \
   --rounds 20 --epochs-per-round 5 --lr 0.01 --lr-decay 0.89 \
   --fedprox-mu 0.02 --sparse-upload --seed 43
@@ -243,7 +242,7 @@ docker compose --profile full down
 ## 7. Kiểm Tra Logs, Telemetry & Giám Sát Trạng Thái Hệ Thống
 
 ### 7.1. Cấu trúc thư mục Logs & Telemetry
-Tất cả tệp nhật ký và chỉ số hội tụ được lưu tại `fedlccf_prototype/orchestrator/logs/`:
+Tất cả tệp nhật ký và chỉ số hội tụ được lưu tại `orchestrator/logs/`:
 - `orchestrator.log`: Tiến trình điều phối, rào cản barrier và tóm tắt RMSE/MAE từng vòng.
 - `server.log`: Yêu cầu HTTP, tổng hợp FedAvgM, các sự kiện Leiden Round 5 / Round 10 / Round 15 và Dual Shrinkage.
 - `client_1.log` .. `client_4.log`: Quá trình huấn luyện cục bộ và kết quả đánh giá trên `client_{k}_test.db`.
@@ -267,7 +266,7 @@ curl -s "http://127.0.0.1:8000/api/v1/fl/get_global_factors/1?poll=true" | head 
 ## 8. Khắc Phục Sự Cố Thường Gặp (Troubleshooting)
 
 ### 8.1. Lỗi xung đột cổng 8000 (`Address already in use` / `WinError 10048`)
-- Đổi cổng linh hoạt: `python -m fedlccf_prototype.orchestrator.run_simulation --rounds 20 --port 8080 --clean-logs --sparse-upload`
+- Đổi cổng linh hoạt: `python -m orchestrator.run_simulation --rounds 20 --port 8080 --clean-logs --sparse-upload`
 - Hoặc tắt tiến trình cũ trên Windows:
   ```powershell
   netstat -ano | findstr :8000
@@ -277,8 +276,8 @@ curl -s "http://127.0.0.1:8000/api/v1/fl/get_global_factors/1?poll=true" | head 
 ### 8.2. Lỗi thiếu tệp SQLite (`client_1.db` hoặc `client_1_test.db`)
 Chạy lại bước tiền xử lý dữ liệu để sinh đủ 4 DB huấn luyện và 4 DB kiểm thử:
 ```bash
-python fedlccf_prototype/data/preprocess_data.py
+python data/preprocess_data.py
 ```
 
 ### 8.3. Lỗi chạy nhầm thư mục gốc trên Windows
-Luôn đảm bảo đang đứng tại `D:\IS211-FedLCCF` trước khi chạy `python -m fedlccf_prototype...` để `sys.path` trỏ đúng mã nguồn dự án.
+Luôn đảm bảo đang đứng tại `D:\IS211-FedLCCF` trước khi chạy `python -m orchestrator...` để `sys.path` trỏ đúng mã nguồn dự án.

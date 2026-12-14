@@ -78,8 +78,8 @@
           "test_count": 9000,
           "upload_bytes": 1189338,
           "download_bytes": 2369383,
-          "train_duration_s": 0.3430006504058838,
-          "total_duration_s": 0.6405878067016602
+          "train_duration_s": 0.43033838272094727,
+          "total_duration_s": 1.2790231704711914
         },
         "client_2": {
           "train_loss": 0.882092297077179,
@@ -89,8 +89,8 @@
           "test_count": 6004,
           "upload_bytes": 1070038,
           "download_bytes": 2369383,
-          "train_duration_s": 0.24368762969970703,
-          "total_duration_s": 1.5355095863342285
+          "train_duration_s": 0.2957589626312256,
+          "total_duration_s": 1.8665118217468262
         },
         "client_3": {
           "train_loss": 0.9491738677024841,
@@ -100,8 +100,8 @@
           "test_count": 3595,
           "upload_bytes": 907033,
           "download_bytes": 2369383,
-          "train_duration_s": 0.14827966690063477,
-          "total_duration_s": 1.4102370738983154
+          "train_duration_s": 0.16297197341918945,
+          "total_duration_s": 1.727839708328247
         },
         "client_4": {
           "train_loss": 0.8289293646812439,
@@ -111,8 +111,8 @@
           "test_count": 1401,
           "upload_bytes": 613627,
           "download_bytes": 2369383,
-          "train_duration_s": 0.061480045318603516,
-          "total_duration_s": 1.3468818664550781
+          "train_duration_s": 0.07117247581481934,
+          "total_duration_s": 1.5920488834381104
         }
       }
     },
@@ -133,8 +133,8 @@
           "test_count": 9000,
           "upload_bytes": 1187328,
           "download_bytes": 1199550,
-          "train_duration_s": 0.3253507614135742,
-          "total_duration_s": 1.4862725734710693
+          "train_duration_s": 0.43752360343933105,
+          "total_duration_s": 1.8045761585235596
         },
         "client_2": {
           "train_loss": 0.8523447513580322,
@@ -144,8 +144,8 @@
           "test_count": 6004,
           "upload_bytes": 1068711,
           "download_bytes": 1199550,
-          "train_duration_s": 0.20102667808532715,
-          "total_duration_s": 0.35840773582458496
+          "train_duration_s": 0.3501620292663574,
+          "total_duration_s": 0.8859033584594727
         },
         "client_3": {
           "train_loss": 0.9131973385810852,
@@ -155,8 +155,8 @@
           "test_count": 3595,
           "upload_bytes": 905921,
           "download_bytes": 1199550,
-          "train_duration_s": 0.1235501766204834,
-          "total_duration_s": 1.2808771133422852
+          "train_duration_s": 0.17793607711791992,
+          "total_duration_s": 1.5072827339172363
         },
         "client_4": {
           "train_loss": 0.7791113257408142,
@@ -166,8 +166,8 @@
           "test_count": 1401,
           "upload_bytes": 613120,
           "download_bytes": 1199550,
-          "train_duration_s": 0.04766440391540527,
-          "total_duration_s": 1.1873159408569336
+          "train_duration_s": 0.0619049072265625,
+          "total_duration_s": 1.4092438220977783
         }
       }
     },
@@ -188,8 +188,8 @@
           "test_count": 9000,
           "upload_bytes": 1183345,
           "download_bytes": 1196068,
-          "train_duration_s": 0.3156156539916992,
-          "total_duration_s": 1.4849817752838135
+          "train_duration_s": 1.3602910041809082,
+          "total_duration_s": 1.8043248653411865
         },
         "client_2": {
           "train_loss": 0.8371476531028748,
@@ -199,8 +199,8 @@
           "test_count": 6004,
           "upload_bytes": 1066068,
           "download_bytes": 1196068,
-          "train_duration_s": 0.208282470703125,
-          "total_duration_s": 1.3658640384674072
+          "train_duration_s": 0.7691478729248047,
+          "total_duration_s": 2.2179698944091797
         },
         "client_3": {
           "train_loss": 0.9025952219963074,
@@ -210,8 +210,8 @@
           "test_count": 3595,
           "upload_bytes": 904329,
           "download_bytes": 1196068,
-          "train_duration_s": 0.1418287754058838,
-          "total_duration_s": 0.2929341793060303
+          "train_duration_s": 0.471207857131958,
+          "total_duration_s": 1.859245777130127
         },
         "client_4": {
           "train_loss": 0.774509608745575,
@@ -221,8 +221,8 @@
           "test_count": 1401,
           "upload_bytes": 611531,
           "download_bytes": 1196068,
-          "train_duration_s": 0.04829287528991699,
-          "total_duration_s": 1.1786952018737793
+          "train_duration_s": 0.1718761920928955,
+          "total_duration_s": 2.5083823204040527
         }
       }
     },
@@ -243,8 +243,8 @@
           "test_count": 9000,
           "upload_bytes": 1178090,
           "download_bytes": 1190653,
-          "train_duration_s": 0.3143444061279297,
-          "total_duration_s": 0.4806685447692871
+          "train_duration_s": 1.1358747482299805,
+          "total_duration_s": 1.797532081604004
         },
         "client_2": {
           "train_loss": 0.8257780075073242,
@@ -254,8 +254,8 @@
           "test_count": 6004,
           "upload_bytes": 1062067,
           "download_bytes": 1190653,
-          "train_duration_s": 0.20743441581726074,
-          "total_duration_s": 1.3956434726715088
+          "train_duration_s": 0.706310510635376,
+          "total_duration_s": 2.050691843032837
         },
         "client_3": {
           "train_loss": 0.8994255661964417,
@@ -265,8 +265,8 @@
           "test_count": 3595,
           "upload_bytes": 901146,
           "download_bytes": 1190653,
-          "train_duration_s": 0.1257174015045166,
-          "total_duration_s": 1.3290095329284668
+          "train_duration_s": 0.4284999370574951,
+          "total_duration_s": 1.8353464603424072
         },
         "client_4": {
           "train_loss": 0.7757449746131897,
@@ -276,8 +276,8 @@
           "test_count": 1401,
           "upload_bytes": 609234,
           "download_bytes": 1190653,
-          "train_duration_s": 0.04835939407348633,
-          "total_duration_s": 1.17899751663208
+          "train_duration_s": 0.16080164909362793,
+          "total_duration_s": 1.5149686336517334
         }
       }
     },
@@ -298,8 +298,8 @@
           "test_count": 9000,
           "upload_bytes": 1172291,
           "download_bytes": 2389774,
-          "train_duration_s": 0.3184318542480469,
-          "total_duration_s": 1.5911145210266113
+          "train_duration_s": 1.2135450839996338,
+          "total_duration_s": 2.666877031326294
         },
         "client_2": {
           "train_loss": 0.8097167015075684,
@@ -309,8 +309,8 @@
           "test_count": 6004,
           "upload_bytes": 1056554,
           "download_bytes": 2389774,
-          "train_duration_s": 0.22746777534484863,
-          "total_duration_s": 1.4763915538787842
+          "train_duration_s": 0.7861614227294922,
+          "total_duration_s": 2.465008020401001
         },
         "client_3": {
           "train_loss": 0.8954994678497314,
@@ -320,8 +320,8 @@
           "test_count": 3595,
           "upload_bytes": 896848,
           "download_bytes": 2389774,
-          "train_duration_s": 0.13324928283691406,
-          "total_duration_s": 1.3877663612365723
+          "train_duration_s": 0.4412357807159424,
+          "total_duration_s": 2.43338680267334
         },
         "client_4": {
           "train_loss": 0.7759819626808167,
@@ -331,8 +331,8 @@
           "test_count": 1401,
           "upload_bytes": 605983,
           "download_bytes": 2389774,
-          "train_duration_s": 0.04915452003479004,
-          "total_duration_s": 0.45607995986938477
+          "train_duration_s": 0.16686272621154785,
+          "total_duration_s": 2.312077522277832
         }
       }
     },
@@ -353,8 +353,8 @@
           "test_count": 9000,
           "upload_bytes": 1168443,
           "download_bytes": 2386316,
-          "train_duration_s": 0.4639005661010742,
-          "total_duration_s": 1.7223145961761475
+          "train_duration_s": 2.4068498611450195,
+          "total_duration_s": 3.3926241397857666
         },
         "client_2": {
           "train_loss": 0.730000913143158,
@@ -364,8 +364,8 @@
           "test_count": 6004,
           "upload_bytes": 1051974,
           "download_bytes": 2386316,
-          "train_duration_s": 0.3057229518890381,
-          "total_duration_s": 0.5731990337371826
+          "train_duration_s": 1.590406894683838,
+          "total_duration_s": 3.3630871772766113
         },
         "client_3": {
           "train_loss": 0.8330334424972534,
@@ -375,8 +375,8 @@
           "test_count": 3595,
           "upload_bytes": 891719,
           "download_bytes": 2386316,
-          "train_duration_s": 0.18433547019958496,
-          "total_duration_s": 1.4369492530822754
+          "train_duration_s": 0.9182260036468506,
+          "total_duration_s": 3.678781270980835
         },
         "client_4": {
           "train_loss": 0.7394571304321289,
@@ -386,8 +386,8 @@
           "test_count": 1401,
           "upload_bytes": 602164,
           "download_bytes": 2386316,
-          "train_duration_s": 0.06945443153381348,
-          "total_duration_s": 2.307312250137329
+          "train_duration_s": 0.35792016983032227,
+          "total_duration_s": 4.062051296234131
         }
       }
     },
@@ -408,8 +408,8 @@
           "test_count": 9000,
           "upload_bytes": 1164762,
           "download_bytes": 2377410,
-          "train_duration_s": 0.487565279006958,
-          "total_duration_s": 0.7854270935058594
+          "train_duration_s": 2.0253098011016846,
+          "total_duration_s": 2.918527603149414
         },
         "client_2": {
           "train_loss": 0.7013739943504333,
@@ -419,8 +419,8 @@
           "test_count": 6004,
           "upload_bytes": 1048042,
           "download_bytes": 2377410,
-          "train_duration_s": 0.309689998626709,
-          "total_duration_s": 1.5643033981323242
+          "train_duration_s": 1.200145959854126,
+          "total_duration_s": 2.9478394985198975
         },
         "client_3": {
           "train_loss": 0.8059176206588745,
@@ -430,8 +430,8 @@
           "test_count": 3595,
           "upload_bytes": 888096,
           "download_bytes": 2377410,
-          "train_duration_s": 0.187880277633667,
-          "total_duration_s": 1.4402379989624023
+          "train_duration_s": 0.6531744003295898,
+          "total_duration_s": 3.3094189167022705
         },
         "client_4": {
           "train_loss": 0.7232548594474792,
@@ -441,8 +441,8 @@
           "test_count": 1401,
           "upload_bytes": 599173,
           "download_bytes": 2377410,
-          "train_duration_s": 0.07291913032531738,
-          "total_duration_s": 1.315260648727417
+          "train_duration_s": 0.26148200035095215,
+          "total_duration_s": 2.9181125164031982
         }
       }
     },
@@ -463,8 +463,8 @@
           "test_count": 9000,
           "upload_bytes": 1161487,
           "download_bytes": 2370889,
-          "train_duration_s": 0.4607558250427246,
-          "total_duration_s": 1.7274632453918457
+          "train_duration_s": 2.000553607940674,
+          "total_duration_s": 3.0049667358398438
         },
         "client_2": {
           "train_loss": 0.6765581965446472,
@@ -474,8 +474,8 @@
           "test_count": 6004,
           "upload_bytes": 1044918,
           "download_bytes": 2370889,
-          "train_duration_s": 0.3048560619354248,
-          "total_duration_s": 1.5715105533599854
+          "train_duration_s": 1.1497209072113037,
+          "total_duration_s": 2.8984971046447754
         },
         "client_3": {
           "train_loss": 0.7874013781547546,
@@ -485,8 +485,8 @@
           "test_count": 3595,
           "upload_bytes": 885218,
           "download_bytes": 2370889,
-          "train_duration_s": 0.18769240379333496,
-          "total_duration_s": 1.4331510066986084
+          "train_duration_s": 0.6855762004852295,
+          "total_duration_s": 2.3894245624542236
         },
         "client_4": {
           "train_loss": 0.7123374938964844,
@@ -496,8 +496,8 @@
           "test_count": 1401,
           "upload_bytes": 596951,
           "download_bytes": 2370889,
-          "train_duration_s": 0.07135677337646484,
-          "total_duration_s": 0.3251664638519287
+          "train_duration_s": 0.2739555835723877,
+          "total_duration_s": 2.86647891998291
         }
       }
     },
@@ -518,8 +518,8 @@
           "test_count": 9000,
           "upload_bytes": 1158585,
           "download_bytes": 2364134,
-          "train_duration_s": 0.46309375762939453,
-          "total_duration_s": 0.7667930126190186
+          "train_duration_s": 2.0471837520599365,
+          "total_duration_s": 3.083313465118408
         },
         "client_2": {
           "train_loss": 0.6519581079483032,
@@ -529,8 +529,8 @@
           "test_count": 6004,
           "upload_bytes": 1041992,
           "download_bytes": 2364134,
-          "train_duration_s": 0.3071322441101074,
-          "total_duration_s": 1.5773193836212158
+          "train_duration_s": 1.1495449542999268,
+          "total_duration_s": 3.068234443664551
         },
         "client_3": {
           "train_loss": 0.7715235948562622,
@@ -540,8 +540,8 @@
           "test_count": 3595,
           "upload_bytes": 882321,
           "download_bytes": 2364134,
-          "train_duration_s": 0.1854724884033203,
-          "total_duration_s": 1.430854082107544
+          "train_duration_s": 0.6750781536102295,
+          "total_duration_s": 3.3270726203918457
         },
         "client_4": {
           "train_loss": 0.7030647397041321,
@@ -551,8 +551,8 @@
           "test_count": 1401,
           "upload_bytes": 595009,
           "download_bytes": 2364134,
-          "train_duration_s": 0.0725700855255127,
-          "total_duration_s": 2.3087680339813232
+          "train_duration_s": 0.26656198501586914,
+          "total_duration_s": 2.8981823921203613
         }
       }
     },
@@ -573,8 +573,8 @@
           "test_count": 9000,
           "upload_bytes": 1156146,
           "download_bytes": 2357493,
-          "train_duration_s": 0.47614145278930664,
-          "total_duration_s": 1.7344145774841309
+          "train_duration_s": 1.9872195720672607,
+          "total_duration_s": 3.3132078647613525
         },
         "client_2": {
           "train_loss": 0.6276220679283142,
@@ -584,8 +584,8 @@
           "test_count": 6004,
           "upload_bytes": 1039164,
           "download_bytes": 2357493,
-          "train_duration_s": 0.31519579887390137,
-          "total_duration_s": 0.6819195747375488
+          "train_duration_s": 1.1324927806854248,
+          "total_duration_s": 3.270334243774414
         },
         "client_3": {
           "train_loss": 0.7563608288764954,
@@ -595,8 +595,8 @@
           "test_count": 3595,
           "upload_bytes": 879817,
           "download_bytes": 2357493,
-          "train_duration_s": 0.19431519508361816,
-          "total_duration_s": 1.4384081363677979
+          "train_duration_s": 0.6969051361083984,
+          "total_duration_s": 2.9958577156066895
         },
         "client_4": {
           "train_loss": 0.6940301656723022,
@@ -606,8 +606,8 @@
           "test_count": 1401,
           "upload_bytes": 593096,
           "download_bytes": 2357493,
-          "train_duration_s": 0.07323765754699707,
-          "total_duration_s": 1.322925090789795
+          "train_duration_s": 0.2598104476928711,
+          "total_duration_s": 2.995265245437622
         }
       }
     },
@@ -628,8 +628,8 @@
           "test_count": 9000,
           "upload_bytes": 1153864,
           "download_bytes": 2353290,
-          "train_duration_s": 0.4765143394470215,
-          "total_duration_s": 1.7445507049560547
+          "train_duration_s": 2.375890016555786,
+          "total_duration_s": 3.294766902923584
         },
         "client_2": {
           "train_loss": 0.6242154836654663,
@@ -639,8 +639,8 @@
           "test_count": 6004,
           "upload_bytes": 1037182,
           "download_bytes": 2353290,
-          "train_duration_s": 0.31868863105773926,
-          "total_duration_s": 1.567155361175537
+          "train_duration_s": 1.3179433345794678,
+          "total_duration_s": 3.2929253578186035
         },
         "client_3": {
           "train_loss": 0.7827091217041016,
@@ -650,8 +650,8 @@
           "test_count": 3595,
           "upload_bytes": 877620,
           "download_bytes": 2353290,
-          "train_duration_s": 0.18974709510803223,
-          "total_duration_s": 0.4571981430053711
+          "train_duration_s": 0.7144849300384521,
+          "total_duration_s": 3.3501856327056885
         },
         "client_4": {
           "train_loss": 0.7153252959251404,
@@ -661,8 +661,8 @@
           "test_count": 1401,
           "upload_bytes": 591856,
           "download_bytes": 2353290,
-          "train_duration_s": 0.07660579681396484,
-          "total_duration_s": 1.3154981136322021
+          "train_duration_s": 0.2807631492614746,
+          "total_duration_s": 3.8570139408111572
         }
       }
     },
@@ -683,8 +683,8 @@
           "test_count": 9000,
           "upload_bytes": 1152222,
           "download_bytes": 2349622,
-          "train_duration_s": 0.47706079483032227,
-          "total_duration_s": 0.7578606605529785
+          "train_duration_s": 2.1021173000335693,
+          "total_duration_s": 3.0658414363861084
         },
         "client_2": {
           "train_loss": 0.593633770942688,
@@ -694,8 +694,8 @@
           "test_count": 6004,
           "upload_bytes": 1035252,
           "download_bytes": 2349622,
-          "train_duration_s": 0.32758617401123047,
-          "total_duration_s": 1.5899953842163086
+          "train_duration_s": 1.2376651763916016,
+          "total_duration_s": 3.0929386615753174
         },
         "client_3": {
           "train_loss": 0.7558628916740417,
@@ -705,8 +705,8 @@
           "test_count": 3595,
           "upload_bytes": 875709,
           "download_bytes": 2349622,
-          "train_duration_s": 0.18900537490844727,
-          "total_duration_s": 2.439631223678589
+          "train_duration_s": 0.6973717212677002,
+          "total_duration_s": 3.3781559467315674
         },
         "client_4": {
           "train_loss": 0.6961742043495178,
@@ -716,8 +716,8 @@
           "test_count": 1401,
           "upload_bytes": 590422,
           "download_bytes": 2349622,
-          "train_duration_s": 0.07157301902770996,
-          "total_duration_s": 1.3044960498809814
+          "train_duration_s": 0.2666594982147217,
+          "total_duration_s": 2.87862491607666
         }
       }
     },
@@ -738,8 +738,8 @@
           "test_count": 9000,
           "upload_bytes": 1150464,
           "download_bytes": 2346505,
-          "train_duration_s": 0.4585421085357666,
-          "total_duration_s": 1.7286481857299805
+          "train_duration_s": 2.0089261531829834,
+          "total_duration_s": 3.095935821533203
         },
         "client_2": {
           "train_loss": 0.569063663482666,
@@ -749,8 +749,8 @@
           "test_count": 6004,
           "upload_bytes": 1033772,
           "download_bytes": 2346505,
-          "train_duration_s": 0.30376195907592773,
-          "total_duration_s": 1.5567560195922852
+          "train_duration_s": 1.138767957687378,
+          "total_duration_s": 3.080564498901367
         },
         "client_3": {
           "train_loss": 0.733951985836029,
@@ -760,8 +760,8 @@
           "test_count": 3595,
           "upload_bytes": 874495,
           "download_bytes": 2346505,
-          "train_duration_s": 0.18918061256408691,
-          "total_duration_s": 0.4541304111480713
+          "train_duration_s": 0.6920876502990723,
+          "total_duration_s": 2.7324047088623047
         },
         "client_4": {
           "train_loss": 0.6807675361633301,
@@ -771,8 +771,8 @@
           "test_count": 1401,
           "upload_bytes": 589336,
           "download_bytes": 2346505,
-          "train_duration_s": 0.07299041748046875,
-          "total_duration_s": 1.3067028522491455
+          "train_duration_s": 0.26198482513427734,
+          "total_duration_s": 2.8520989418029785
         }
       }
     },
@@ -793,8 +793,8 @@
           "test_count": 9000,
           "upload_bytes": 1149181,
           "download_bytes": 2343853,
-          "train_duration_s": 0.46054887771606445,
-          "total_duration_s": 0.7777194976806641
+          "train_duration_s": 2.270078659057617,
+          "total_duration_s": 3.3066906929016113
         },
         "client_2": {
           "train_loss": 0.5486081838607788,
@@ -804,8 +804,8 @@
           "test_count": 6004,
           "upload_bytes": 1032475,
           "download_bytes": 2343853,
-          "train_duration_s": 0.30204224586486816,
-          "total_duration_s": 1.5508270263671875
+          "train_duration_s": 1.380176305770874,
+          "total_duration_s": 3.3072659969329834
         },
         "client_3": {
           "train_loss": 0.7155689001083374,
@@ -815,8 +815,8 @@
           "test_count": 3595,
           "upload_bytes": 873218,
           "download_bytes": 2343853,
-          "train_duration_s": 0.19081568717956543,
-          "total_duration_s": 1.4517171382904053
+          "train_duration_s": 0.6819453239440918,
+          "total_duration_s": 3.4587509632110596
         },
         "client_4": {
           "train_loss": 0.6678850650787354,
@@ -826,8 +826,8 @@
           "test_count": 1401,
           "upload_bytes": 588464,
           "download_bytes": 2343853,
-          "train_duration_s": 0.0719304084777832,
-          "total_duration_s": 1.3071863651275635
+          "train_duration_s": 0.2691826820373535,
+          "total_duration_s": 3.185253143310547
         }
       }
     },
@@ -848,8 +848,8 @@
           "test_count": 9000,
           "upload_bytes": 1147876,
           "download_bytes": 2342871,
-          "train_duration_s": 0.4630260467529297,
-          "total_duration_s": 1.7156131267547607
+          "train_duration_s": 2.3469748497009277,
+          "total_duration_s": 3.755969762802124
         },
         "client_2": {
           "train_loss": 0.531356930732727,
@@ -859,8 +859,8 @@
           "test_count": 6004,
           "upload_bytes": 1031417,
           "download_bytes": 2342871,
-          "train_duration_s": 0.3231353759765625,
-          "total_duration_s": 0.7034053802490234
+          "train_duration_s": 1.2332730293273926,
+          "total_duration_s": 3.9191975593566895
         },
         "client_3": {
           "train_loss": 0.6998819708824158,
@@ -870,8 +870,8 @@
           "test_count": 3595,
           "upload_bytes": 872181,
           "download_bytes": 2342871,
-          "train_duration_s": 0.18009328842163086,
-          "total_duration_s": 1.4350438117980957
+          "train_duration_s": 0.7149348258972168,
+          "total_duration_s": 3.5679709911346436
         },
         "client_4": {
           "train_loss": 0.6570181846618652,
@@ -881,8 +881,8 @@
           "test_count": 1401,
           "upload_bytes": 587492,
           "download_bytes": 2342871,
-          "train_duration_s": 0.07261943817138672,
-          "total_duration_s": 1.3043043613433838
+          "train_duration_s": 0.2762155532836914,
+          "total_duration_s": 3.8943910598754883
         }
       }
     },
@@ -903,8 +903,8 @@
           "test_count": 9000,
           "upload_bytes": 1147006,
           "download_bytes": 2340992,
-          "train_duration_s": 0.4660954475402832,
-          "total_duration_s": 0.7545170783996582
+          "train_duration_s": 2.4001450538635254,
+          "total_duration_s": 3.3702049255371094
         },
         "client_2": {
           "train_loss": 0.5425033569335938,
@@ -914,8 +914,8 @@
           "test_count": 6004,
           "upload_bytes": 1030568,
           "download_bytes": 2340992,
-          "train_duration_s": 0.3071131706237793,
-          "total_duration_s": 1.5839264392852783
+          "train_duration_s": 1.563319444656372,
+          "total_duration_s": 3.3001303672790527
         },
         "client_3": {
           "train_loss": 0.7216553688049316,
@@ -925,8 +925,8 @@
           "test_count": 3595,
           "upload_bytes": 871375,
           "download_bytes": 2340992,
-          "train_duration_s": 0.1892552375793457,
-          "total_duration_s": 1.4314873218536377
+          "train_duration_s": 0.6950104236602783,
+          "total_duration_s": 3.4904370307922363
         },
         "client_4": {
           "train_loss": 0.6793105006217957,
@@ -936,8 +936,8 @@
           "test_count": 1401,
           "upload_bytes": 587199,
           "download_bytes": 2340992,
-          "train_duration_s": 0.07190203666687012,
-          "total_duration_s": 1.3247854709625244
+          "train_duration_s": 0.2822916507720947,
+          "total_duration_s": 3.8691070079803467
         }
       }
     },
@@ -958,8 +958,8 @@
           "test_count": 9000,
           "upload_bytes": 1146508,
           "download_bytes": 2339037,
-          "train_duration_s": 0.4844393730163574,
-          "total_duration_s": 1.7705748081207275
+          "train_duration_s": 2.1826727390289307,
+          "total_duration_s": 3.0707294940948486
         },
         "client_2": {
           "train_loss": 0.5243522524833679,
@@ -969,8 +969,8 @@
           "test_count": 6004,
           "upload_bytes": 1029381,
           "download_bytes": 2339037,
-          "train_duration_s": 0.32250285148620605,
-          "total_duration_s": 0.5901577472686768
+          "train_duration_s": 1.286803960800171,
+          "total_duration_s": 3.007924795150757
         },
         "client_3": {
           "train_loss": 0.7028763890266418,
@@ -980,8 +980,8 @@
           "test_count": 3595,
           "upload_bytes": 870575,
           "download_bytes": 2339037,
-          "train_duration_s": 0.19537663459777832,
-          "total_duration_s": 1.4387309551239014
+          "train_duration_s": 0.6964614391326904,
+          "total_duration_s": 3.325894355773926
         },
         "client_4": {
           "train_loss": 0.664976954460144,
@@ -991,8 +991,8 @@
           "test_count": 1401,
           "upload_bytes": 586645,
           "download_bytes": 2339037,
-          "train_duration_s": 0.08608865737915039,
-          "total_duration_s": 1.318857192993164
+          "train_duration_s": 0.2698843479156494,
+          "total_duration_s": 2.850013256072998
         }
       }
     },
@@ -1013,8 +1013,8 @@
           "test_count": 9000,
           "upload_bytes": 1145808,
           "download_bytes": 2337953,
-          "train_duration_s": 0.4629836082458496,
-          "total_duration_s": 1.7203340530395508
+          "train_duration_s": 2.1238276958465576,
+          "total_duration_s": 3.219755172729492
         },
         "client_2": {
           "train_loss": 0.5098035335540771,
@@ -1024,8 +1024,8 @@
           "test_count": 6004,
           "upload_bytes": 1028933,
           "download_bytes": 2337953,
-          "train_duration_s": 0.32605671882629395,
-          "total_duration_s": 1.5775082111358643
+          "train_duration_s": 1.155531883239746,
+          "total_duration_s": 3.168745279312134
         },
         "client_3": {
           "train_loss": 0.6874744892120361,
@@ -1035,8 +1035,8 @@
           "test_count": 3595,
           "upload_bytes": 870021,
           "download_bytes": 2337953,
-          "train_duration_s": 0.1845393180847168,
-          "total_duration_s": 0.44448065757751465
+          "train_duration_s": 0.7086660861968994,
+          "total_duration_s": 3.318997859954834
         },
         "client_4": {
           "train_loss": 0.6535117626190186,
@@ -1046,8 +1046,8 @@
           "test_count": 1401,
           "upload_bytes": 586261,
           "download_bytes": 2337953,
-          "train_duration_s": 0.07289338111877441,
-          "total_duration_s": 1.3371014595031738
+          "train_duration_s": 0.27414512634277344,
+          "total_duration_s": 2.9440808296203613
         }
       }
     },
@@ -1068,8 +1068,8 @@
           "test_count": 9000,
           "upload_bytes": 1145344,
           "download_bytes": 2336856,
-          "train_duration_s": 0.48383164405822754,
-          "total_duration_s": 0.7711999416351318
+          "train_duration_s": 2.3126189708709717,
+          "total_duration_s": 3.449397087097168
         },
         "client_2": {
           "train_loss": 0.49788424372673035,
@@ -1079,8 +1079,8 @@
           "test_count": 6004,
           "upload_bytes": 1028433,
           "download_bytes": 2336856,
-          "train_duration_s": 0.3165714740753174,
-          "total_duration_s": 1.5696299076080322
+          "train_duration_s": 1.2054846286773682,
+          "total_duration_s": 3.9062304496765137
         },
         "client_3": {
           "train_loss": 0.6747117638587952,
@@ -1090,8 +1090,8 @@
           "test_count": 3595,
           "upload_bytes": 869407,
           "download_bytes": 2336856,
-          "train_duration_s": 0.19391608238220215,
-          "total_duration_s": 2.4633970260620117
+          "train_duration_s": 0.6992270946502686,
+          "total_duration_s": 3.4203720092773438
         },
         "client_4": {
           "train_loss": 0.6440948247909546,
@@ -1101,8 +1101,8 @@
           "test_count": 1401,
           "upload_bytes": 586002,
           "download_bytes": 2336856,
-          "train_duration_s": 0.07138919830322266,
-          "total_duration_s": 1.3038325309753418
+          "train_duration_s": 0.28876256942749023,
+          "total_duration_s": 3.2564291954040527
         }
       }
     },
@@ -1123,8 +1123,8 @@
           "test_count": 9000,
           "upload_bytes": 1144724,
           "download_bytes": 2335894,
-          "train_duration_s": 0.4683244228363037,
-          "total_duration_s": 1.7679519653320312
+          "train_duration_s": 1.9117870330810547,
+          "total_duration_s": 2.7713046073913574
         },
         "client_2": {
           "train_loss": 0.48796308040618896,
@@ -1134,8 +1134,8 @@
           "test_count": 6004,
           "upload_bytes": 1028094,
           "download_bytes": 2335894,
-          "train_duration_s": 0.3036506175994873,
-          "total_duration_s": 1.6053311824798584
+          "train_duration_s": 1.33137845993042,
+          "total_duration_s": 3.1669318675994873
         },
         "client_3": {
           "train_loss": 0.6640290021896362,
@@ -1145,8 +1145,8 @@
           "test_count": 3595,
           "upload_bytes": 869003,
           "download_bytes": 2335894,
-          "train_duration_s": 0.1944131851196289,
-          "total_duration_s": 0.4570338726043701
+          "train_duration_s": 0.7224621772766113,
+          "total_duration_s": 2.43211030960083
         },
         "client_4": {
           "train_loss": 0.6363204717636108,
@@ -1156,8 +1156,8 @@
           "test_count": 1401,
           "upload_bytes": 585660,
           "download_bytes": 2335894,
-          "train_duration_s": 0.0734562873840332,
-          "total_duration_s": 1.321821689605713
+          "train_duration_s": 0.27361416816711426,
+          "total_duration_s": 2.90343976020813
         }
       }
     }

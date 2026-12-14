@@ -19,10 +19,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import Body, FastAPI, HTTPException, Path as FastAPIPath, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from fedlccf_prototype.cloud_server.aggregator import (
+from cloud_server.aggregator import (
     DEFAULT_GAMMA,
     DEFAULT_GAMMA_DECAY,
     DEFAULT_INIT_SCALE,
@@ -35,15 +36,18 @@ from fedlccf_prototype.cloud_server.aggregator import (
     FederatedAggregator,
     SUPPORTED_SERVER_OPTIMIZERS,
 )
-from fedlccf_prototype.cloud_server.barrier import (
+from cloud_server.barrier import (
     DEFAULT_EXPECTED_CLIENTS,
     RoundBarrierManager,
 )
-from fedlccf_prototype.cloud_server.leiden_engine import (
+from cloud_server.leiden_engine import (
     DEFAULT_LEIDEN_ITERATIONS,
     DEFAULT_LEIDEN_OBJECTIVE,
     SUPPORTED_LEIDEN_OBJECTIVES,
 )
+from cloud_server.recommend_api import create_recommend_router
+
+WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
 logger = logging.getLogger("fedlccf.server")
 
@@ -287,6 +291,17 @@ def create_app(
     app.state.aggregator = aggregator
     app.state.start_time = start_time
 
+    recommend_router, model_view = create_recommend_router(aggregator)
+    app.router.routes.extend(recommend_router.routes)
+    app.state.model_view = model_view
+
+    if os.path.isdir(WEB_DIR):
+        app.mount("/web", StaticFiles(directory=WEB_DIR, html=True), name="web")
+
+        @app.get("/", include_in_schema=False)
+        async def root_redirect() -> RedirectResponse:
+            return RedirectResponse(url="/web/")
+
     # --------------------------------------------------------------------------
     # 1. Health Probe Endpoint
     # --------------------------------------------------------------------------
@@ -332,6 +347,7 @@ def create_app(
             aggregator.aggregate_round(round_num=round_num, client_uploads=uploads)
             barrier.mark_round_completed(round_num)
             barrier.set_current_round(round_num + 1)
+            model_view.save_snapshot()
 
         return FactorUploadResponse(
             status="accepted",
@@ -569,14 +585,14 @@ def main() -> None:
         server_lr=args.server_lr,
         server_momentum=args.server_momentum,
     )
-    if "fedlccf_prototype.cloud_server.server" in sys.modules:
-        sys.modules["fedlccf_prototype.cloud_server.server"].app = app
+    if "cloud_server.server" in sys.modules:
+        sys.modules["cloud_server.server"].app = app
 
     port = int(os.environ.get("PORT", args.port))
     host = os.environ.get("HOST", args.host)
 
     uvicorn.run(
-        "fedlccf_prototype.cloud_server.server:app" if args.reload else app,
+        "cloud_server.server:app" if args.reload else app,
         host=host,
         port=port,
         reload=args.reload,

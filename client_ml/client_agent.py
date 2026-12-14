@@ -14,6 +14,7 @@ import argparse
 import gzip
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import time
@@ -22,15 +23,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Ensure workspace root is in sys.path when script is executed directly
+# Ensure repo root is in sys.path when script is executed directly
 _CURRENT_DIR = Path(__file__).resolve().parent
-_WORKSPACE_ROOT = _CURRENT_DIR.parent.parent
+_WORKSPACE_ROOT = _CURRENT_DIR.parent
 if str(_WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(_WORKSPACE_ROOT))
 
 import numpy as np
 
-from fedlccf_prototype.client_ml.local_mf import (
+from client_ml.local_mf import (
     DEFAULT_EPOCHS_PER_ROUND,
     DEFAULT_INIT_SCALE,
     DEFAULT_LAMBDA_ANCHOR,
@@ -40,7 +41,7 @@ from fedlccf_prototype.client_ml.local_mf import (
     DEFAULT_NUM_USERS,
     MatrixFactorization,
 )
-from fedlccf_prototype.data.client_data_loader import ClientDataLoader
+from data.client_data_loader import ClientDataLoader
 
 try:
     import requests
@@ -85,8 +86,10 @@ class FederatedClientAgent:
         fedprox_mu: float = 0.0,
         lr_decay: float = 1.0,
         dp_bias_clip_norm: Optional[float] = None,
+        dp_count_sigma: float = 0.0,
         test_db_path: Optional[Union[str, Path]] = None,
         telemetry_out: Optional[Union[str, Path]] = None,
+        model_dir: Optional[Union[str, Path]] = None,
     ) -> None:
         self.client_id = int(client_id)
         self.db_path = Path(db_path).resolve()
@@ -101,6 +104,7 @@ class FederatedClientAgent:
         self.dp_clip_norm = dp_clip_norm
         self.dp_bias_clip_norm = dp_bias_clip_norm
         self.dp_noise_sigma = float(dp_noise_sigma)
+        self.dp_count_sigma = float(dp_count_sigma)
         self.random_state = random_state
         self.poll_interval = float(poll_interval)
         self.poll_timeout = float(poll_timeout)
@@ -113,6 +117,13 @@ class FederatedClientAgent:
         self.lr_decay = float(lr_decay)
         self.test_db_path = Path(test_db_path).resolve() if test_db_path is not None else None
         self.telemetry_out = Path(telemetry_out).resolve() if telemetry_out is not None else None
+        env_mdir = os.environ.get("FEDLCCF_MODEL_DIR")
+        if model_dir is not None:
+            self.model_dir = Path(model_dir).resolve()
+        elif env_mdir:
+            self.model_dir = Path(env_mdir).resolve()
+        else:
+            self.model_dir = (self.db_path.parent / "models").resolve()
 
         # Persistent HTTP session for connection reuse & transparent GZip decompression
         self._session = requests.Session() if HAS_REQUESTS else None
@@ -147,6 +158,7 @@ class FederatedClientAgent:
             fedprox_mu=self.fedprox_mu,
             lr_decay=self.lr_decay,
             dp_bias_clip_norm=self.dp_bias_clip_norm,
+            dp_count_sigma=self.dp_count_sigma,
         )
         self.model.set_interaction_counts(self.interaction_counts)
 
@@ -505,6 +517,35 @@ class FederatedClientAgent:
             logger.debug("Client %d skipped test evaluation: %s", self.client_id, e)
             return None
 
+    def save_model_snapshot(self) -> Optional[Path]:
+        """
+        Persist the trained local model for the in-store recommendation API (client_ml/store_api.py).
+        Contains PRIVATE user factors U, user biases b_u, and mu_k, so the file stays on-premise.
+        """
+        try:
+            self.model_dir.mkdir(parents=True, exist_ok=True)
+            uc_info = self.model.get_user_community_bias_for_testing()
+            uc_bias, item_comm = uc_info if uc_info is not None else (None, None)
+            out_path = self.model_dir / f"client_{self.client_id}_model.npz"
+            np.savez_compressed(
+                out_path,
+                client_id=np.int32(self.client_id),
+                rounds=np.int32(len(self.round_history)),
+                user_factors=self.model.get_user_factors_for_testing(),
+                item_factors=self.model.get_global_item_factors(),
+                global_bias=np.float32(self.model.global_bias),
+                user_biases=self.model.get_user_biases_for_testing(),
+                item_biases=self.model.get_global_item_biases(),
+                use_biases=np.bool_(self.model.use_biases),
+                user_community_bias=uc_bias if uc_bias is not None else np.zeros((0, 0), dtype=np.float32),
+                item_comm_idx=item_comm if item_comm is not None else np.zeros(0, dtype=np.int32),
+            )
+            logger.info("Client %d saved private model snapshot to %s", self.client_id, out_path)
+            return out_path
+        except Exception as e:
+            logger.warning("Client %d could not save model snapshot: %s", self.client_id, e)
+            return None
+
     def run(self) -> List[Dict[str, Any]]:
         """Execute the full federated client workflow for all configured rounds."""
         logger.info(
@@ -545,6 +586,7 @@ class FederatedClientAgent:
                     eval_metrics["cold_rmse"],
                     eval_metrics["count"],
                 )
+            self.save_model_snapshot()
         finally:
             if self._session is not None:
                 self._session.close()
@@ -575,10 +617,12 @@ def parse_args(args=None) -> argparse.Namespace:
     parser.add_argument("--fedprox_mu", "--fedprox-mu", dest="fedprox_mu", type=float, default=0.0, help="FedProx proximal penalty mu")
     parser.add_argument("--sparse_upload", "--sparse-upload", dest="sparse_upload", action="store_true", help="Upload only observed item rows")
     parser.add_argument("--dp_sigma", "--dp-sigma", dest="dp_sigma", type=float, default=0.0, help="Differential Privacy Gaussian noise sigma")
+    parser.add_argument("--dp_count_sigma", "--dp-count-sigma", dest="dp_count_sigma", type=float, default=0.0, help="DP Gaussian noise sigma (count units) for uploaded item counts")
     parser.add_argument("--dp_clip_norm", "--dp-clip-norm", dest="dp_clip_norm", type=float, default=None, help="Differential Privacy L2 clipping norm")
     parser.add_argument("--dp_bias_clip_norm", "--dp-bias-clip-norm", dest="dp_bias_clip_norm", type=float, default=None, help="Differential Privacy item bias clipping norm")
     parser.add_argument("--test_db_path", "--test-db-path", dest="test_db_path", type=str, default=None, help="Path to isolated per-client test SQLite database")
     parser.add_argument("--telemetry_out", "--telemetry-out", dest="telemetry_out", type=str, default=None, help="Output JSON path for per-round convergence & network telemetry")
+    parser.add_argument("--model_dir", "--model-dir", dest="model_dir", type=str, default=None, help="Where to save the private trained model (default: <db dir>/models)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--poll_interval", "--poll-interval", dest="poll_interval", type=float, default=1.0, help="Polling interval in seconds")
     parser.add_argument("--poll_timeout", "--poll-timeout", dest="poll_timeout", type=float, default=120.0, help="Polling timeout in seconds")
@@ -614,8 +658,10 @@ def main() -> None:
         fedprox_mu=args.fedprox_mu,
         lr_decay=args.lr_decay,
         dp_bias_clip_norm=args.dp_bias_clip_norm,
+        dp_count_sigma=args.dp_count_sigma,
         test_db_path=args.test_db_path,
         telemetry_out=args.telemetry_out,
+        model_dir=args.model_dir,
     )
     agent.run()
 

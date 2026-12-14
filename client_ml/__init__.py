@@ -6,7 +6,7 @@ regularization, user privacy enforcement, and Cold-Start handling
 (Phase 1 observed mean initialization and Phase 3 Leiden centroid anchoring).
 """
 
-from fedlccf_prototype.client_ml.local_mf import (
+from client_ml.local_mf import (
     ADAPTIVE_LAMBDA_MAP,
     ADAPTIVE_UC_LAMBDA_MAP,
     DEFAULT_EPOCHS_PER_ROUND,
@@ -18,7 +18,7 @@ from fedlccf_prototype.client_ml.local_mf import (
     DEFAULT_NUM_USERS,
     MatrixFactorization,
 )
-from fedlccf_prototype.client_ml.client_agent import (
+from client_ml.client_agent import (
     FederatedClientAgent,
 )
 

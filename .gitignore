@@ -14,9 +14,12 @@ htmlcov/
 
 # Logs & Temporary Files
 *.log
-fedlccf_prototype/orchestrator/logs/*.log
+orchestrator/logs/*.log
 *.tmp
 *.bak
+
+# Saved local private user models (contains U, b_u)
+data/models/
 
 # Agent & Workspace Metadata
 .agents/

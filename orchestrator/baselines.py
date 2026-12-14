@@ -27,15 +27,15 @@ import igraph as ig
 import leidenalg
 import numpy as np
 
-from fedlccf_prototype.client_ml.local_mf import (
+from client_ml.local_mf import (
     DEFAULT_INIT_SCALE,
     DEFAULT_LATENT_DIM,
     DEFAULT_NUM_ITEMS,
     DEFAULT_NUM_USERS,
     MatrixFactorization,
 )
-from fedlccf_prototype.data.client_data_loader import ClientDataLoader
-from fedlccf_prototype.orchestrator.evaluator import Evaluator
+from data.client_data_loader import ClientDataLoader
+from orchestrator.evaluator import Evaluator
 
 
 def load_centralized_train_samples(

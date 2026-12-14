@@ -64,32 +64,36 @@ $$\hat{r}_{ui} = \text{clip}_{[1, 5]}\Big(\mu_k + b_u + b_i + u_u^T v_i + B_{u, 
 
 ```
 IS211-FedLCCF/
-├── fedlccf_prototype/
-│   ├── data/
-│   │   ├── preprocess_data.py        # Chia 80/20, phân mảnh MILP Non-IID + client_{1..4}_test.db
-│   │   └── client_data_loader.py     # Đọc SQLite WAL & ma trận thưa CSR
-│   ├── client_ml/
-│   │   ├── local_mf.py               # Biased MF, FedProx, LR decay, DP, B_{u,c} remap, tách global/train buffers
-│   │   └── client_agent.py           # HTTP REST worker, sparse upload, đánh giá client_{k}_test.db & telemetry
-│   ├── cloud_server/
-│   │   ├── server.py                 # FastAPI endpoints (/health, /upload_factors, /get_global_factors, /round_status)
-│   │   ├── barrier.py                # Async Round Barrier (4/4 clients)
-│   │   ├── aggregator.py             # FedAvg/FedAvgM/FedAdam, Dual Shrinkage, Dynamic Re-clustering
-│   │   └── leiden_engine.py          # k-NN Cosine Graph & Leiden (Modularity / RBConfiguration / CPM)
-│   ├── orchestrator/
-│   │   ├── baselines.py              # Centralized LCCF (Base Paper) & Centralized Biased MF
-│   │   ├── evaluator.py              # Đánh giá RMSE/MAE/Cold/Rare với [1.0, 5.0] clipping
-│   │   ├── benchmark.py              # Benchmark 7 mô hình, Ablation 4 biến thể, DP sweep, vẽ biểu đồ 300 DPI
-│   │   └── run_simulation.py         # Điều phối đa tiến trình & tổng hợp simulation_metrics.json
-│   ├── docs/
-│   │   ├── local_execution.md        # Hướng dẫn chạy Python venv & Docker Compose
-│   │   └── azure_vm_deployment.md    # Hướng dẫn triển khai phân tán 4-VM trên Azure
-│   ├── docker-compose.yml            # Container hóa 1 Server + 4 Clients (tách seed & client_{k}_test.db)
-│   ├── Dockerfile                    # Container base Python 3.12-slim
-│   ├── benchmark_results.csv         # Kết quả 3 kịch bản chuẩn (60 dòng)
-│   ├── benchmark_full_results.csv    # Kết quả đầy đủ 7 mô hình (102 dòng)
-│   ├── ablation_summary.json         # Số liệu tổng hợp Benchmark, Ablation, DP & Bandwidth
-│   └── convergence_plot.png          # Biểu đồ hội tụ 300 DPI
+├── data/
+│   ├── preprocess_data.py        # Chia 80/20, phân mảnh MILP Non-IID + client_{1..4}_test.db
+│   ├── client_data_loader.py     # Đọc SQLite WAL & ma trận thưa CSR
+│   └── movie_catalog.py          # Đọc danh mục phim từ item_mapping.json
+├── client_ml/
+│   ├── local_mf.py               # Biased MF, FedProx, LR decay, DP (V + counts), B_{u,c} remap, tách global/train buffers
+│   ├── client_agent.py           # HTTP REST worker, sparse upload, đánh giá client_{k}_test.db & telemetry
+│   └── store_api.py              # API gợi ý cá nhân hóa tại rạp (giữ U, b_u cục bộ)
+├── cloud_server/
+│   ├── server.py                 # FastAPI endpoints (/health, /upload_factors, /get_global_factors, /round_status, /web)
+│   ├── barrier.py                # Async Round Barrier (4/4 clients)
+│   ├── aggregator.py             # FedAvg/FedAvgM/FedAdam, Dual Shrinkage, Dynamic Re-clustering
+│   ├── leiden_engine.py          # k-NN Cosine Graph & Leiden (Modularity / RBConfiguration / CPM)
+│   └── recommend_api.py          # Public Recommendation API (/api/v1/model/*) cho CineFed
+├── orchestrator/
+│   ├── baselines.py              # Centralized LCCF (Base Paper) & Centralized Biased MF
+│   ├── evaluator.py              # Đánh giá RMSE/MAE/Cold/Rare với [1.0, 5.0] clipping
+│   ├── benchmark.py              # Benchmark 7 mô hình, Ablation 4 biến thể, DP sweep, vẽ biểu đồ 300 DPI
+│   ├── dp_sweep.py               # Đo Privacy-Utility & Membership-Attack AUC (V + item counts)
+│   └── run_simulation.py         # Điều phối đa tiến trình & tổng hợp simulation_metrics.json
+├── web/                          # CineFed Web Demo (gợi ý phim công khai & cá nhân hóa tại rạp)
+├── docs/
+│   ├── local_execution.md        # Hướng dẫn chạy Python venv & Docker Compose
+│   └── azure_vm_deployment.md    # Hướng dẫn triển khai phân tán 4-VM trên Azure
+├── docker-compose.yml            # Container hóa 1 Server + 4 Clients (tách seed & client_{k}_test.db)
+├── Dockerfile                    # Container base Python 3.12-slim
+├── benchmark_results.csv         # Kết quả 3 kịch bản chuẩn (60 dòng)
+├── benchmark_full_results.csv    # Kết quả đầy đủ 7 mô hình (102 dòng)
+├── ablation_summary.json         # Số liệu tổng hợp Benchmark, Ablation, DP & Bandwidth
+├── convergence_plot.png          # Biểu đồ hội tụ 300 DPI
 └── README.md
 ```
 
@@ -97,7 +101,7 @@ IS211-FedLCCF/
 
 ## 4. Kết Quả Thực Nghiệm Tái Lập (Unified 80k/20k Split, Round 20)
 
-Tất cả số liệu dưới đây được sinh trực tiếp từ `python -m fedlccf_prototype.orchestrator.benchmark` và khớp chính xác với `fedlccf_prototype/ablation_summary.json` và `fedlccf_prototype/benchmark_full_results.csv`.
+Tất cả số liệu dưới đây được sinh trực tiếp từ `python -m orchestrator.benchmark` và khớp chính xác với `ablation_summary.json` và `benchmark_full_results.csv`.
 
 ### 4.1. So Sánh Toàn Diện 7 Mô Hình (`all_models_comparison`)
 
@@ -161,21 +165,23 @@ Khi chạy 1 Server + 4 tiến trình `client_agent.py` độc lập trong 20 v�
 cd D:\IS211-FedLCCF
 
 # 1. Tiền xử lý dữ liệu & sinh phân mảnh client_{1..4}.db + client_{1..4}_test.db
-.\.venv\Scripts\python.exe fedlccf_prototype/data/preprocess_data.py
+.\.venv\Scripts\python.exe data/preprocess_data.py
 
 # 2. Chạy mô phỏng phân tán 20 rounds (Server + 4 Clients với Sparse Upload & Telemetry)
-.\.venv\Scripts\python.exe -m fedlccf_prototype.orchestrator.run_simulation --rounds 20 --port 8000 --clean-logs --sparse-upload
+.\.venv\Scripts\python.exe -m orchestrator.run_simulation --rounds 20 --port 8000 --clean-logs --sparse-upload
 
 # 3. Chạy toàn bộ Benchmark 7 mô hình, Ablation 4 biến thể, DP Sweep & vẽ biểu đồ
-.\.venv\Scripts\python.exe -m fedlccf_prototype.orchestrator.benchmark
+.\.venv\Scripts\python.exe -m orchestrator.benchmark
+
+# 4. Chạy DP & Membership-Inference Sweep (V + item counts)
+.\.venv\Scripts\python.exe -m orchestrator.dp_sweep --rounds 20 --epochs 5 --gamma 10.0
 ```
 
 ### Cách 2: Chạy bằng Docker Compose
 ```bash
-cd fedlccf_prototype
 docker compose --profile full up --build
 ```
 
 ### Cách 3: Tài liệu triển khai chi tiết
-* Vận hành cục bộ & Docker: `fedlccf_prototype/docs/local_execution.md`
-* Triển khai phân tán đa máy ảo trên Microsoft Azure: `fedlccf_prototype/docs/azure_vm_deployment.md`
+* Vận hành cục bộ & Docker: `docs/local_execution.md`
+* Triển khai phân tán đa máy ảo trên Microsoft Azure: `docs/azure_vm_deployment.md`

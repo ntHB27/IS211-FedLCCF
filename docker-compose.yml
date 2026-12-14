@@ -21,7 +21,7 @@ services:
     ports:
       - "8000:8000"
     command: >
-      python -m fedlccf_prototype.cloud_server.server
+      python -m cloud_server.server
       --host 0.0.0.0
       --port 8000
       --clients 4
@@ -55,8 +55,8 @@ services:
       - SERVER_MOMENTUM=0.25
       - PYTHONUNBUFFERED=1
     volumes:
-      - ./data:/app/fedlccf_prototype/data:rw
-      - ./orchestrator/logs:/app/fedlccf_prototype/orchestrator/logs:rw
+      - ./data:/app/data:rw
+      - ./orchestrator/logs:/app/orchestrator/logs:rw
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 5s
@@ -77,11 +77,11 @@ services:
       server:
         condition: service_healthy
     command: >
-      python -m fedlccf_prototype.client_ml.client_agent
+      python -m client_ml.client_agent
       --client_id 1
-      --db_path /app/fedlccf_prototype/data/client_1.db
-      --test_db_path /app/fedlccf_prototype/data/client_1_test.db
-      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_1_telemetry.json
+      --db_path /app/data/client_1.db
+      --test_db_path /app/data/client_1_test.db
+      --telemetry_out /app/orchestrator/logs/client_1_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
@@ -97,8 +97,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
-      - ./data:/app/fedlccf_prototype/data:rw
-      - ./orchestrator/logs:/app/fedlccf_prototype/orchestrator/logs:rw
+      - ./data:/app/data:rw
+      - ./orchestrator/logs:/app/orchestrator/logs:rw
     networks:
       - fedlccf-net
 
@@ -113,11 +113,11 @@ services:
       server:
         condition: service_healthy
     command: >
-      python -m fedlccf_prototype.client_ml.client_agent
+      python -m client_ml.client_agent
       --client_id 2
-      --db_path /app/fedlccf_prototype/data/client_2.db
-      --test_db_path /app/fedlccf_prototype/data/client_2_test.db
-      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_2_telemetry.json
+      --db_path /app/data/client_2.db
+      --test_db_path /app/data/client_2_test.db
+      --telemetry_out /app/orchestrator/logs/client_2_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
@@ -133,8 +133,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
-      - ./data:/app/fedlccf_prototype/data:rw
-      - ./orchestrator/logs:/app/fedlccf_prototype/orchestrator/logs:rw
+      - ./data:/app/data:rw
+      - ./orchestrator/logs:/app/orchestrator/logs:rw
     networks:
       - fedlccf-net
 
@@ -149,11 +149,11 @@ services:
       server:
         condition: service_healthy
     command: >
-      python -m fedlccf_prototype.client_ml.client_agent
+      python -m client_ml.client_agent
       --client_id 3
-      --db_path /app/fedlccf_prototype/data/client_3.db
-      --test_db_path /app/fedlccf_prototype/data/client_3_test.db
-      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_3_telemetry.json
+      --db_path /app/data/client_3.db
+      --test_db_path /app/data/client_3_test.db
+      --telemetry_out /app/orchestrator/logs/client_3_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
@@ -169,8 +169,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
-      - ./data:/app/fedlccf_prototype/data:rw
-      - ./orchestrator/logs:/app/fedlccf_prototype/orchestrator/logs:rw
+      - ./data:/app/data:rw
+      - ./orchestrator/logs:/app/orchestrator/logs:rw
     networks:
       - fedlccf-net
 
@@ -185,11 +185,11 @@ services:
       server:
         condition: service_healthy
     command: >
-      python -m fedlccf_prototype.client_ml.client_agent
+      python -m client_ml.client_agent
       --client_id 4
-      --db_path /app/fedlccf_prototype/data/client_4.db
-      --test_db_path /app/fedlccf_prototype/data/client_4_test.db
-      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_4_telemetry.json
+      --db_path /app/data/client_4.db
+      --test_db_path /app/data/client_4_test.db
+      --telemetry_out /app/orchestrator/logs/client_4_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
@@ -205,8 +205,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
-      - ./data:/app/fedlccf_prototype/data:rw
-      - ./orchestrator/logs:/app/fedlccf_prototype/orchestrator/logs:rw
+      - ./data:/app/data:rw
+      - ./orchestrator/logs:/app/orchestrator/logs:rw
     networks:
       - fedlccf-net
 
