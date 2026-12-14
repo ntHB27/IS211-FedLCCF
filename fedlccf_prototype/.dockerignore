@@ -1,0 +1,35 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# Git and IDE files
+.git/
+.gitignore
+.idea/
+.vscode/
+
+# SQLite databases & journals (mounted via volumes)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Project temporary logs & results
+orchestrator/logs/
+orchestrator/logs/*.log
+benchmark_results.csv
+convergence_plot.png
+
+# Agent metadata
+.agents/

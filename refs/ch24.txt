@@ -1,0 +1,506 @@
+
+--- PDF page 506 ---
+Chapter 24
+A Privacy-preserving Product
+Recommender System
+Tuan M. Hoang Trong, Mudhakar Srivatsa, and Dinesh Verma
+Abstract B2C companies with multiple business locations or retail stores make
+extensive use of recommender systems, which make suggestions to customers
+on what products to buy, provide coupons that most relevant to a customer, and
+offer discounts personalized to a user and similar functions. While traditional
+recommender systems are designed to mine customer transaction data from a central
+database, the high level of risk associated with data breach at a central site is
+motivating a need to create recommender systems using principles of federated
+learning. In distributed recommender systems, customer and transaction data is kept
+in many different partitions, e.g., one approach would be to keep all transaction data
+to be stored locally at each store for a retailer with many physical stores. However,
+such partitioning leads to unique challenges, e.g., data can be unbalanced and
+incomplete (lacking customer information or customer feedback) across partitions.
+In this chapter, we examine such a recommender system, which has been integrated
+into the IBM Federated Learning (FL) framework.
+24.1
+Introduction
+A recommender system predicts the rating and preferences of a customer for a given
+item, where the items are products being sold to the customers. Example of items
+could include products sold at any retail outlet, music videos, and news articles.
+Recommender systems are used in both physical retail stores as exempliﬁed by
+the discount coupons that get printed out at the cash register and online stores as
+exempliﬁed by music recommendation, suggested news articles, or related product
+links.
+Early work on recommender systems started with the development of Tapestry
+in the mid-1990s [1] which used content-based collaborative ﬁltering techniques. In
+T. M. Hoang Trong () · M. Srivatsa · D. Verma
+IBM Research, Yorktown Heights, NY, USA
+e-mail: tmhoangt@us.ibm.com
+© The Author(s), under exclusive license to Springer Nature Switzerland AG 2022
+H. Ludwig, N. Baracaldo (eds.), Federated Learning,
+https://doi.org/10.1007/978-3-030-96896-0_24
+509
+
+--- PDF page 507 ---
+510
+T. M. Hoang Trong et al.
+this system, email users were able to provide a ﬁlter that enables them to select
+the right emails from various mailing lists. People “collaborated” to help each
+other create better ﬁlters by providing “annotations” to the email they read. These
+annotations could be accessed by the ﬁlters, which could map a user’s annotations
+to those of users with similar annotations and use that to determine how the ﬁlter
+should operate.
+With the growth of e-commerce, usage of recommender systems has become
+more widespread, with applications such as song recommendations in companies
+like Spotify, product recommendations in companies like Amazon, movies recom-
+mendations in companies like Netﬂix, and wine recommendations from FirstLeaf.
+Recommender systems are getting more complex and make use of a diverse set
+of inputs, including user-generated contents of various types (e.g., comments on
+products) [2], user-deﬁned or service-deﬁned constraints [3], and context-aware
+information such as time and location of input data [4, 5].
+Typically, the development of a recommender system is a multidisciplinary effort
+that involves experts from various ﬁelds such as Artiﬁcial intelligence, Human-
+Computer Interaction, Information Technology, Data Mining, Statistics, Adaptive
+User Interfaces, Decision Support Systems, Marketing, or Consumer Behavior [6].
+Most of the time, the target of a recommender system is an individual user; but it
+can also be a group of users [3]. Applications of group-based recommender systems
+can be music, movies, or travel destination recommendation [7].
+With the increase in data collected about individual users, personalized-focused
+recommender systems are getting more complex using AI models such as deep
+learning [8, 9]. However, this also brings around issues related to user privacy [10].
+It is customary in most industries to maintain the data at a central data warehouse
+to ease the task of mining. However, such centralized systems have a signiﬁcant
+business risk associated with regulatory requirements and privacy loss if the central
+data warehouse is breached, as well as high maintenance cost for big-data systems
+such as Hadoop in processing centralized data [11, 12].
+Federated Learning [13] provides an alternative approach where data is dis-
+tributed among different parties and learns a shared model by aggregating locally
+computed updates via a central coordinating server called the aggregator [14]. For
+enhanced security, a differential policy can be used for adding noise to training data
+[15, 16]. Alternatively, encrypted communication such as homomorphic encryption
+(HE) can be used before sending the model update to the cloud or central server.
+Federated learning can be deployed in several data-constrained scenarios [17].
+In this chapter, we share our work in building a product recommender system
+using federated learning as depicted in Fig. 24.1. This was based on the use case
+shared with us by our colleagues at a leading U.S. retailer. With the federated
+approach, customer transaction data is maintained at each store instead of aggre-
+gating all data to a central store. The federated learning framework enables the
+deployment of model training at each store. Each store trains the model on its local
+data, and the individual store can control what information should be used to create
+the model. After each training, the agent at the individual store sends the model
+parameters to the central location. The central location (aggregator) combines all
+
+--- PDF page 508 ---
+24
+A Privacy-preserving Product Recommender System
+511
+Fig. 24.1 A hypothetical scenario showing two stores in that models are trained using (a)
+centralized approach, and (b) federated approach
+models and sends the result, in the form of a model update object, back to each
+store. The model update is used to construct a ﬁnal AI model at the store. For every
+new transaction in the store, this ﬁnal AI model suggests what products the customer
+is likely to buy next and generates a coupon for those products. Models are updated
+periodically, ﬁrst at the store (using in-store new data), then aggregated across all
+the stores through the central aggregator.
+24.2
+Related Work
+Federated learning is a natural requirement in the context of edge computing. Sheller
+et al. (2018) described their work in training neural net in the context of edge
+devices [18]. A hash ledger is used to track local data that are permitted in local
+training, with a trusted mechanism to allow global update only from trusted edge
+devices using techniques such as Byzantine Gradient Descent (BGD) [19]. Shiqiang
+et al. also discuss this aspect in the chapter on Efﬁcient Federated Learning in Edge
+Computing Systems.
+
+--- PDF page 509 ---
+512
+T. M. Hoang Trong et al.
+Some works have focused on reducing data transmission during the model
+update, in that the updated matrix has a predeﬁned structure such as low-rank or
+sparse matrix [20] or the work discussed in a previous chapter on Communication-
+Efﬁcient Federated Optimization Algorithms. While our work does not try to
+improve such aspects of federated learning, we also showed that the approach is
+also memory efﬁcient.
+Ammad-ud-din et al. (2019) introduced the ﬁrst federated implementation of a
+collaborative ﬁlter using user proﬁle [21]. Qu et al. (2020) introduced a federated
+news recommender system [22]. Here, local gradients from a group of randomly
+selected users are uploaded to the aggregator, from there the gradients are combined
+at the global news recommendation model. The same updated global model is then
+distributed to each user device for local model update. Random noise and local
+differential privacy are applied to the local models before sharing.
+24.3
+Federated Recommender System
+Instead of a user proﬁle-based recommender system, we propose a recommender
+system based on buying patterns. In our approach, we model the transaction data
+available as a buying matrix (B) of size TxP where each of the T rows represents
+a customer buy transaction and P is the number of products available at the store.
+For each of the transaction rows, context-aware information such as the buying time
+or speciﬁc customer attribute can also be added, but we will initially focus just on
+the raw transaction data without the context attributes. From a federated learning
+perspective, the ith store matrix Bi would have Ti rows.
+We use a three-phase federated machine learning system: (1) to map individual’s
+transactional data into buying pattern’s behavior, upon which (2) the system then
+can generate buying pattern’s product rating proﬁle matrix and (3) uses this matrix
+to train the recommender system via the high memory efﬁciency and performance
+sparse linear memory algorithm (SLIM) [23, 24].
+To deal with the large number of users, we map different users into groups
+identiﬁed by their buying patterns. Each store maps its transaction-item matrix B
+into a group rating matrix (A) of size GxP where G is the number of buying patterns
+and P is the number of products. The number of groups (G) is much smaller than
+the number of users and reduces the transaction matrix into each store into a matrix
+with common rows and columns across all of the stores. Each future transaction can
+be mapped into one of the existing buying patterns, and the SLIM algorithm can be
+used for making a product recommendation. This process is shown in Fig. 24.2.
+By learning the relationship of products to a buying pattern, rather than to a user
+proﬁle, we overcome the limitations of user proﬁle-based approach. Speciﬁcally,
+we can eliminate personal data from the model, reduce data transmission cost, and
+handle unbalanced set of transactions across different stores better. When a customer
+with an unknown proﬁle comes into a store and buys some products, this system is
+
+--- PDF page 510 ---
+24
+A Privacy-preserving Product Recommender System
+513
+Fig. 24.2 The ﬁgure shows major components in the system: Bi is the transactional matrix at store
+ith, the buying pattern/product rating matrix Ai at each store; the buying pattern/product rating
+matrix Aagg after aggregated the data Ai from all the stores
+able to determine the best matching buying pattern and make a recommendation
+despite having no associated proﬁle.
+An unsupervised clustering algorithm is used to determine the buying patterns.
+The initial stage of federated learning for recommender systems consists of a feder-
+ated unsupervised clustering algorithm. Transactions at one store may cover some,
+but not all buying patterns. The federated learning mechanism runs the unsupervised
+clustering algorithms on local data, and then sends the model parameters over to the
+aggregator. The model parameters would capture details such as centroids of clusters
+and the radius of each cluster, the overall density of the clusters, as well as densities
+at different percentiles of the radius (e.g., 25% of the overall radius). By sending
+these parameters, the technique hides the details of the transactional data and any
+user information and reduces data amount.
+The aggregator collects all of these parameters and identiﬁes a global set of
+clusters using such parameters. It re-creates the samples using the parameters
+provided, after which any clustering mechanism can be applied onto the samples.
+These mechanisms include K-means or using a KD-tree method to identify the
+nearest centroids and merge them by ﬁnding the new centroids based on the sides of
+the two components clusters [25].
+The result will be sent back to each store to calculate the “inertia” metric. The
+inertia is calculated as the mean-squared error of all the samples to the associated
+centroids. The local inertia is sent to the aggregator, which computes the global
+inertia. If the global inertia is improved, it will keep the new centroid, and move on
+to the next ones. This process repeats until no further improvement is observed. This
+global set of centroids are then sent back to individual stores to assess the buying
+pattern/product rating matrix using the local data.
+
+--- PDF page 511 ---
+514
+T. M. Hoang Trong et al.
+Once the set of buying patterns have been calculated, the transaction data is
+converted to the group matrix which computes the frequency of products being
+bought in each buying pattern. Each row in the transaction matrix is binary with a
+1 marking each product bought in the transaction and 0 indicating a product that
+is not bought. When buying patterns are identiﬁed, transactions belong to each
+buying pattern are used to calculate a rating matrix, where each entry in the row
+indicates the probability that the product will be bought according to that buying
+pattern. This rating matrix is then passed to the SLIM model to learn the aggregation
+matrix W which later will be sent back to each store for performing top-N product
+recommendation.
+24.3.1
+Algorithms
+The pseudo-code of the three-phase federated machine learning system is shown in
+Fig. 24.3. In phase 1, the unsupervised clustering is used to map an individual’s
+transactional data into a buying pattern. The number of buying patterns is the
+hyperparameter at this stage. The higher the number of buying patterns, the more
+accurate the relationship among products in a transaction is captured. If it is equal
+to the number of transactions, each transaction is a unique pattern. However, to
+reduce the size of the buying pattern matrix, a value much smaller than the number
+of products should be used.
+Given the local data of transactions, we aim to generate a collection of buying
+patterns, Fig. 24.3—top box. The information from each buying patterns, as
+Fig. 24.3 The pseudo-code of the algorithm being used at each stage of the three-stage learning
+strategy
+
+--- PDF page 512 ---
+24
+A Privacy-preserving Product Recommender System
+515
+represented by the cloud of points in the P-dim space, is then aggregated based on
+the following statistics: centroid locations, the radius of the cluster, the density of the
+clusters, and the densities at different percentiles of the cluster’s radius (e.g., 25%
+and 50% of the overall radius). Once a global buying pattern is achieved, through
+federated training using KD-tree [25], the rating proﬁle matrix A is then generated in
+stage 2. The rating proﬁle matrix captures the score of each product in each buying
+pattern. A product can appear in multiple buying patterns. This max-score is the
+hyperparameter in this stage. Essentially, it tells the range of values and how the
+normalization process is used to normalize the scores across buying patterns.
+Through federated training, the global rating proﬁle matrix is generated at the
+aggregator site, which is then fed into the high memory efﬁciency and performance
+sparse linear memory algorithm (SLIM). The SLIM model is then returned in the
+form of two sparse matrices, which captures the memory efﬁciency of sharing the
+model. There are two types of models that are trained and produced in this three-
+phase system. The ﬁrst one is the grouping model and the second one is the rating
+model. At deployment, the grouping model is used to map a transaction from the
+transactional space to the buying pattern, along with its vector representation in the
+grouping space, and then the rating model is used to generate the recommended
+product for the vector representing the transaction in the grouping space.
+24.3.2
+Implementation
+We have implemented the three-phase recommender system using the IBM FL
+framework, which is a Python-based library for implementing federated algo-
+rithm [14]. The framework provides for creating a fusion handler class at the
+centralized location, and a local training handler class to be used on individual
+sites, e.g., retail stores. The fusion handler is managed by the aggregator daemon
+(ibmﬂ.aggregator.aggregator), running on the centralized server and the local
+training handler, which can link to an external AI model, is managed by the party
+daemon (ibmﬂ.party.party) running on each site. The party manages two more
+handlers: data handler and connection handler; while the aggregator manages one
+more handler: connection handler.
+Each party runs on its dedicated machine at a site, connected via the Internet to
+an aggregator in a data center or on the Cloud. The daemons using this framework
+must select a networking mechanism which makes use of one of a few built-in
+mechanisms, such as Flask, TCP, or RabbitMQ, for coordinating activities between
+the individual parties, and the aggregator. The information is provided via a YAML
+conﬁg ﬁle which is passed to the commands to launch the daemons like below.
+python -m ibmfl.aggregator.aggregator <agg_config>
+python -m ibmfl.party.party <party_config>
+The aggregator’s possible actions are determined by its state which can be
+given from the console. A dedicated Aggregator class’s method will be evoked for
+
+--- PDF page 513 ---
+516
+T. M. Hoang Trong et al.
+each command. At the console level, the state can be changed by going through
+a sequence of commands. At ﬁrst, a server thread on the aggregator needs to be
+activated using the “START” command, waiting for connection from all parties.
+The party’s possible actions are also determined by its state, as well as the
+message type sent from the aggregator. At the console level, the state can be
+changed by going through a sequence of commands. At ﬁrst, a dedicated thread on
+the party for listening to the message from the aggregator needs to be activated using
+the “START” command. The party then can register itself to the aggregator using the
+“REGISTER” command, which requires the aggregator to be in the “START” state
+ﬁrst. The information needed for a party to connect to the aggregator is provided via
+a YAML ﬁle.
+Once all parties are registered, the aggregator can initiate one of the following
+actions: SAVE_MODEL, SYNC_MODEL, EVAL_MODEL, and TRAIN; each
+triggers a corresponding action on the fusion handler. Among them, the “TRAIN”
+command which is linked to the start_global_training() method that needs to be
+implemented by the designated fusion handler class whose name is provided via the
+YAML ﬁle, e.g., FedRecFusionHandler class. Inside this method, the fusion handler
+class can setup payload, and use any of the following mechanism to evoke the action
+on the parties:
+•
+query(func, payload, parties): ask all or a given list of parties to execute the given
+function “func” of the local training handler,
+•
+query_parties(payload, parties): ask a group of parties to perform the train()
+method of the local training handler,
+•
+query_all_parties(payload): ask all parties to perform the train() method of the
+local training handler.
+Using query_all_parties() or query_parties() APIs triggers the train() in the local
+training handler that in turn evokes the ﬁt_model() API of the AI model to be trained
+locally. In many federated learning scenarios where the single AI model is being
+trained, this pattern helps to simplify the model development as the user-deﬁned
+model needs only to override the single ﬁt_model() API of the FLModel-derived
+class.
+In our use case, the party needs to execute a sequence of functions and coordinate
+the result with the aggregator. The sequence of commands is captured and explained
+in Fig. 24.4. This is achieved using a hook mechanism in that the fusion handler
+controls the sequence of execution using query() mechanism which can call an
+arbitrary function deﬁned within the local training model, as shown in Fig. 24.5.
+The details for setting the YAML conﬁg ﬁles are outlined in detail in [26]. Here,
+we brieﬂy introduced the changes needed for our use case. The YAML ﬁle for
+the aggregator should contain four sections: connection, fusion, hyperparams, and
+protocol_handler; and two optional sections: metrics and model. In our example,
+we override two sections: fusion and hyperparams, as shown in Fig. 24.6.
+The YAML ﬁle for each party should contain ﬁve sections: aggregator, con-
+nection, local_training, data, and protocol_handler. In our example, we override
+three sections: data, local_training, and model, as shown in Fig. 24.7. Unlike the
+
+--- PDF page 514 ---
+24
+A Privacy-preserving Product Recommender System
+517
+Fig. 24.4 The diagram showing the overall sequence of global training at each party sides and
+aggregator side: connect()—each party registers itself to the aggregator, learn1()—each party
+performs the ﬁrst stage of learning, send1()—each party returns the ModelUpdate to the aggregator,
+Fed.learn1()—the aggregator performs its ﬁrst stage of fusion, Fed.send2()—the aggregator sends
+its ModelUpdate to each party; learn2()—each party performs its second stage of learning;
+Fed.learn2()—the aggregator performs its second stage of fusion
+Fig. 24.5 The sequence of execution at the aggregator site to perform federated training
+aggregator, which does not need to know the information of the parties, the parties
+need to know the connection information to the aggregator.
+24.4
+Results
+In order to evaluate the performance of the federated learning mechanism, we used
+synthetic data that was generated and vetted for reasonableness with our colleagues
+from a leading U.S. retailer. Actual transaction data was not used to protect against
+user privacy.
+
+--- PDF page 515 ---
+518
+T. M. Hoang Trong et al.
+Fig. 24.6 A portion of the YAML conﬁg ﬁle for the aggregator. Here, the FedRecFusionHandler
+class is the user-deﬁned class, derived from FusionHandler base class, with dedicated APIs to be
+implemented for the use case
+Fig. 24.7 A portion of the YAML conﬁg ﬁle for a party. Here, the “store_id” needs to be unique
+for each store, which is used to retrieve the data for the demo
+Synthetic data was generated for two stores: one representing an urban area
+(store-1) and the other representing a suburban area (store-2). The urban store had
+3 times as many transactions as the suburban store. As shown in Fig. 24.8, both
+stores had different buying patterns. There were 700 users in store-1 and 200 users
+in store-2. We perform the model evaluation by generating synthetic transaction data
+representing 10 buying patterns of consumers (numbered 0–9) across 100 products
+at both stores. Each buying pattern is a propensity for a user to preferentially buy
+a speciﬁc group of products. The set of products which had a non-zero fraction of
+being bought in each group (buying pattern) are as shown below:
+•
+group 0 [1 2 5 7 8 11 13 16 23 41 47 48 49 52 54 63 66 78 80 87 91 94 97],
+•
+group 1 [6 10 12 19 22 24 30 59 79 85],
+•
+group 2 [29 31 37 43 73 81 83 93 98 99],
+•
+group 3 [28 30 34 44 79 85 86 88],
+•
+group 4 [4 14 15 20 44 70 84 86 88],
+
+--- PDF page 516 ---
+24
+A Privacy-preserving Product Recommender System
+519
+Fig. 24.8 The fraction of the number of transactions in each buying pattern. The size of the circle
+reﬂects the amount of data available in each store, and the size of the pie reﬂects the amount of
+data for each buying pattern in a given store
+•
+group 5 [0 10 21 24 25 30 31 46 50 57 67 69 73 76 96 98],
+•
+group 6 [3 10 26 31 35 40 55 56 57 58 72 75 89 90 92 95],
+•
+group 7 [9 12 18 29 32 39 42 60 68 71 77 79 82 85 93 98],
+•
+group 8 [17 27 33 36 38 45 51 61 62 64 74],
+•
+group 9 [5 6 22 30 33 49 51 53 62 65 97].
+Each transaction was generated following the steps by randomly drawing the
+group index, then randomly drawing the number of products purchased from that
+group. Each user transaction had a probability of 80% of buying products from one
+buying pattern, and 20% from a second randomly chosen pattern. Each user had
+about 3000 transactions.
+Different mixes of buying patterns at two different stores were simulated. A mix
+represents how the ten buying patterns were distributed across stores, Table 24.1.
+One store had thrice as many transactions as the other. Both approaches (federated
+and centralized recommendation) were implemented, and their approaches in
+identifying and grouping users into buying patterns were compared. By shufﬂing
+the buying patterns at each store, we estimate how often the buying pattern group
+identiﬁed by two approaches match. Using the generated data, by averaging the ﬁve
+different mixes, the result shows overall matching of 94% in Fig. 24.9.
+In the second experiment, we examined the amount of data that would be
+sent to/from the central data server in both approaches. Each store is assumed
+to have a million transactions, and there is no data compression during the data
+transmission. Here, we estimated that federated approach for 1000 stores and
+we estimated that the federated way uses 1/250th of inbound bandwidth and
+1/6th of outbound bandwidth compared to the centralized approach (Fig. 24.10).
+Several other approaches potentially also aimed to provide the communication-
+
+--- PDF page 517 ---
+520
+T. M. Hoang Trong et al.
+Table 24.1 Mixing of different buying patterns
+Mix
+Buying patterns in store 1
+Buying patterns in store 2
+1
+[0–4], 5, 6, 7
+5, 7, 8, 9, 10
+2
+[0–4], 5, 6, 8
+5, 7, 8, 9, 10
+3
+[0–4], 5, 8, 9
+5, 7, 8, 9, 10
+4
+[0–4], 5, 7, 9
+5, 7, 8, 9, 10
+5
+[0–4], 6, 7, 9
+5, 7, 8, 9, 10
+Fig. 24.9 The matching between results from centralized approach and federated approach at each
+mix
+Fig. 24.10 The data sent and received by the aggregator is measured, by varying the number of
+parties
+efﬁcient result as reviewed in chapter titled Communication-Efﬁcient Federated
+Optimization Algorithms.
+24.5
+Conclusion
+We described in this chapter a multi-stage, federated, non-deep-learning-based
+recommender system that can be quickly deployed on conventional hardware and
+runs on available compute infrastructure at a retail store. The method is based on
+the well-tested algorithm in a recommender system called SLIM. The result shows
+that a federated product recommender system is a viable approach for retail product
+recommendation in that the results are comparable to the traditional centralized
+approach. Importantly, data privacy is maintained by design in the federated rec-
+
+--- PDF page 518 ---
+24
+A Privacy-preserving Product Recommender System
+521
+ommender system. A federated recommender system is more bandwidth-efﬁcient
+than a centralized recommender system. In general, a federated AI is not limited
+to product recommendation but has many more applications that are mentioned in
+other chapters in the book.
+References
+1. Goldberg D, Nichols D, Oki BM, Terry D (1992) Using collaborative ﬁltering to weave an
+information tapestry. Commun ACM 35(12):61–70
+2. Xu Y, Yin J (2015) Collaborative recommendation with user generated content. Eng Appl Artif
+Intell 45:281–294
+3. Felfernig A, Boratto L, Stettinger M, Tkalˇciˇc M (2018) Group recommender systems: an
+introduction. Springer
+4. Villegas NM, Sánchez C, Díaz-Cely J, Tamura G (2018) Characterizing context-aware
+recommender systems: a systematic literature review. Knowl-Based Syst 140:173–200
+5. Adomavicius G, Tuzhilin A (2011) Context-aware recommender systems. In: Recommender
+systems handbook. Springer, Boston, MA, pp 217–253
+6. Ricci F, Rokach L, Shapira B, Kantor PB (2011) Recommender systems handbook. Springer
+7. Sriharsha Dara C (2020) Ravindranath Chowdary, “a survey on group recommender systems”.
+J Intell Inf Syst 54:271–295
+8. Zhang S, Yao L, Sun A, Tay Y (2019) Deep learning based recommender system: a survey and
+new perspectives. ACM Comput Surv (CSUR) 52(1):1–38
+9. Khan ZY, Niu Z, Sandiwarno S, Prince R (2020) Deep learning techniques for rating prediction:
+a survey of the state-of-the-art. Artif Intell Rev:1–41
+10. https://ec.europa.eu/info/law/law-topic/data-protection/data-protection-eu_en, Retrieved Feb,
+19, 2021
+11. Zhao Z-D, Shang M-S (2010) User-based collaborative-ﬁltering recommendation algorithms
+on Hadoop. In: 2010 third international conference on knowledge discovery and data mining.
+IEEE, pp 478–481
+12. Dahdouh K, Dakkak A, Oughdir L, Ibriz A (2019) Large-scale e-learning recommender system
+based on spark and Hadoop. J Big Data 6(1):1–23
+13. Jakub K, Brendan McMahan H, Ramage D, Richtárik P (2016) Federated optimization:
+distributed machine learning for on-device intelligence. arXiv preprint arXiv:1610.02527
+14. Ludwig H, Baracaldo N, Thomas G, Zhou Y, Anwar A, Rajamoni S, Ong Y et al
+(2020) IBM federated learning: an enterprise framework white paper v0.1. arXiv preprint
+arXiv:2007.10987
+15. Rodríguez-Barroso N, Stipcich G, Jiménez-López D, Ruiz-Millán JA, Martínez-Cámara E,
+González-Seco G, Victoria Luzón M, Veganzones MA, Herrera F (2020) Federated Learning
+and Differential Privacy: software tools analysis, the Sherpa. ai FL framework and method-
+ological guidelines for preserving data privacy. Inform Fusion 64:270–292
+16. https://github.com/IBM/differential-privacy-library
+17. Yang Q, Liu Y, Chen T, Tong Y (2019) Federated machine learning: concept and applications.
+ACM Trans Intell Syst Technol (TIST) 10(2):1–19
+18. Sheller M, Cornelius C, Martin J, Huang Y, Wang S-H Methods and apparatus for federated
+training of a neural network using trusted edge devices. Intel Corp. https://patents.google.com/
+patent/US20190042937A1
+19. Alistarh D, Allen-Zhu Z, Li J (2018) Byzantine stochastic gradient descent. arXiv preprint
+arXiv:1803.08917
+20. Hugh BM, David MB, Jakub K, Xinna Y (2020) Efﬁcient communication among agents.
+Google, LLC. https://patents.google.com/patent/GB2556981A/en
+
+--- PDF page 519 ---
+522
+T. M. Hoang Trong et al.
+21. Ammad-Ud-Din M, Ivannikova E, Khan SA, Oyomno W, Fu Q, Tan KE, Flanagan A (2019)
+Federated collaborative ﬁltering for privacy-preserving personalized recommendation system.
+arXiv preprint arXiv:1901.09888
+22. Qi T, Wu F, Wu C, Huang Y, Xie X (2020) Privacy-preserving news recommendation model
+learning. In: Proceedings of the 2020 conference on empirical methods in natural language
+processing: ﬁndings, pp 1423–1432
+23. Sculley D (2010) Web scale K-means clustering. In: Proceedings of the 19th international
+conference on world wide web
+24. Ning X, Karypis G (2011) Slim: sparse linear methods for top-n recommender systems. In:
+2011 IEEE 11th international conference on data mining. IEEE, pp 497–506
+25. Bentley JL (1975) Multidimensional binary search trees used for associative searching (KD-
+tree). Commun ACM 18(9)
+26. https://github.com/IBM/federated-learning-lib

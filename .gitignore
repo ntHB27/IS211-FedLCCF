@@ -1,0 +1,40 @@
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pytest_cache/
+.coverage
+htmlcov/
+
+# Logs & Temporary Files
+*.log
+fedlccf_prototype/orchestrator/logs/*.log
+*.tmp
+*.bak
+
+# Agent & Workspace Metadata
+.agents/
+.gemini/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Separate main repository clone (keep independent)
+Project_BT_08_IS402R11/
+
+# SSH Private Keys & Credentials
+*.pem
+*.key
+.env
+
+# SQLite runtime WAL/SHM files
+*.db-wal
+*.db-shm

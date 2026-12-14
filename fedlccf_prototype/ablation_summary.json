@@ -1,0 +1,49 @@
+{
+  "leiden_clustering": {
+    "num_communities": 6,
+    "modularity": 0.7085,
+    "community_sizes": {
+      "2": 352,
+      "3": 206,
+      "1": 354,
+      "0": 435,
+      "4": 190,
+      "5": 145
+    }
+  },
+  "client_4_upload_bandwidth_bytes": {
+    "legacy_duplicate_dense_json": 2529219,
+    "deduplicated_dense_json": 1264647,
+    "sparse_observed_only_json": 595508,
+    "sparse_gzip_compressed": 246117,
+    "reduction_sparse_vs_legacy_pct": 76.45,
+    "reduction_sparse_gzip_vs_legacy_pct": 90.27
+  },
+  "total_benchmark_runtime_seconds": 18.659,
+  "round_20_summary": {
+    "Local Only": {
+      "global_rmse": 0.9655,
+      "global_mae": 0.753,
+      "client_4_rmse": 1.0649,
+      "client_4_mae": 0.8282,
+      "cold_item_rmse": 1.5595,
+      "rare_item_rmse": 1.3572
+    },
+    "Vanilla FedAvg": {
+      "global_rmse": 0.9297,
+      "global_mae": 0.7283,
+      "client_4_rmse": 0.952,
+      "client_4_mae": 0.7494,
+      "cold_item_rmse": 1.247,
+      "rare_item_rmse": 1.1881
+    },
+    "Fed-LCCF": {
+      "global_rmse": 0.926,
+      "global_mae": 0.7246,
+      "client_4_rmse": 0.9456,
+      "client_4_mae": 0.7422,
+      "cold_item_rmse": 1.1577,
+      "rare_item_rmse": 1.1497
+    }
+  }
+}
