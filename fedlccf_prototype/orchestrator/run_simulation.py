@@ -3,13 +3,16 @@ Fed-LCCF Local Multi-Process Simulation Orchestrator.
 
 Orchestrates central FastAPI aggregation server and 4 client worker processes
 concurrently on a single machine using Python virtualenv. Manages startup health
-checks, barrier tracking, real-time logging to logs/, and graceful tree termination.
+checks, barrier tracking, real-time logging to logs/, per-client telemetry
+aggregation into simulation_metrics.json (without touching test.db), and
+graceful process tree termination.
 """
 
 import argparse
 from datetime import datetime
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import signal
@@ -27,18 +30,6 @@ logger = logging.getLogger("fedlccf.orchestrator")
 def check_port_available(port: int, host: str = "127.0.0.1") -> bool:
     """
     Check if a TCP port is available on the specified host interface.
-
-    Parameters
-    ----------
-    port : int
-        TCP port number to test.
-    host : str
-        Host interface IP address (default: "127.0.0.1").
-
-    Returns
-    -------
-    bool
-        True if the port is free to bind; False if in use.
     """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(1.0)
@@ -52,14 +43,7 @@ def check_port_available(port: int, host: str = "127.0.0.1") -> bool:
 def _kill_process_tree(pid: int) -> None:
     """
     Recursively terminate a process and all its child/grandchild processes.
-
-    Uses psutil with a Windows taskkill fallback.
     Idempotent: safely handles already terminated or non-existent processes.
-
-    Parameters
-    ----------
-    pid : int
-        Process identifier to kill.
     """
     if pid is None or pid <= 0:
         return
@@ -82,7 +66,6 @@ def _kill_process_tree(pid: int) -> None:
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
 
-        # Wait briefly for process cleanup
         _, alive = psutil.wait_procs(children + [parent], timeout=1.5)
         if not alive:
             return
@@ -101,13 +84,26 @@ def _kill_process_tree(pid: int) -> None:
             pass
 
 
+def _parse_recluster_rounds(raw_val: Any) -> Optional[List[int]]:
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, str):
+        tokens = [t.strip() for t in raw_val.replace(" ", ",").split(",") if t.strip()]
+        return [int(t) for t in tokens] if tokens else None
+    if isinstance(raw_val, (list, tuple)):
+        out: List[int] = []
+        for item in raw_val:
+            if isinstance(item, str):
+                out.extend(int(t.strip()) for t in item.replace(" ", ",").split(",") if t.strip())
+            else:
+                out.append(int(item))
+        return out if out else None
+    return [int(raw_val)]
+
+
 class LocalSimulationOrchestrator:
     """
     Orchestrates local multi-process Fed-LCCF simulation.
-
-    Manages subprocess lifecycles for the central FastAPI server and client agents,
-    providing health polling, barrier synchronization tracking, structured log capture,
-    and two-tier graceful/forceful process tree teardown.
     """
 
     def __init__(
@@ -122,8 +118,26 @@ class LocalSimulationOrchestrator:
         mode: str = "full",
         epochs: int = 5,
         lr: float = 0.01,
+        lr_decay: float = 0.89,
         latent_dim: int = 32,
+        init_scale: float = 0.01,
         gamma: float = 10.0,
+        gamma_decay: float = 0.88,
+        bias_gamma: Optional[float] = 4.0,
+        use_biases: bool = True,
+        reg_bu: Optional[float] = None,
+        reg_bi: Optional[float] = None,
+        lambda_anchor: float = 0.02,
+        enable_user_community_bias: bool = True,
+        fedprox_mu: float = 0.02,
+        leiden_objective: str = "rb",
+        leiden_resolution: Optional[float] = 1.5,
+        leiden_iterations: int = 5,
+        recluster_interval: Optional[int] = 5,
+        recluster_rounds: Optional[List[int]] = None,
+        server_optimizer: str = "fedavgm",
+        server_lr: Optional[float] = None,
+        server_momentum: float = 0.25,
         seed: int = 42,
         health_timeout: float = 30.0,
         poll_interval: float = 1.0,
@@ -132,6 +146,7 @@ class LocalSimulationOrchestrator:
         verbose: bool = False,
         sparse_upload: bool = False,
         dp_sigma: float = 0.0,
+        dp_clip_norm: Optional[float] = None,
     ) -> None:
         self.rounds = int(rounds)
         self.clients = int(clients)
@@ -140,8 +155,30 @@ class LocalSimulationOrchestrator:
         self.mode = str(mode).lower()
         self.epochs = int(epochs)
         self.lr = float(lr)
+        self.lr_decay = float(lr_decay)
         self.latent_dim = int(latent_dim)
+        self.init_scale = float(init_scale)
         self.gamma = float(gamma)
+        self.gamma_decay = float(gamma_decay)
+        self.bias_gamma = float(bias_gamma) if bias_gamma is not None else None
+        self.use_biases = bool(use_biases)
+        self.reg_bu = reg_bu
+        self.reg_bi = reg_bi
+        self.lambda_anchor = float(lambda_anchor)
+        self.enable_user_community_bias = bool(enable_user_community_bias)
+        self.fedprox_mu = float(fedprox_mu)
+        self.leiden_objective = str(leiden_objective)
+        self.leiden_resolution = float(leiden_resolution) if leiden_resolution is not None else None
+        self.leiden_iterations = int(leiden_iterations)
+        self.recluster_interval = (
+            int(recluster_interval)
+            if (recluster_interval is not None and int(recluster_interval) > 0)
+            else None
+        )
+        self.recluster_rounds = _parse_recluster_rounds(recluster_rounds)
+        self.server_optimizer = str(server_optimizer)
+        self.server_lr = float(server_lr) if server_lr is not None else None
+        self.server_momentum = float(server_momentum)
         self.seed = int(seed)
         self.health_timeout = float(health_timeout)
         self.poll_interval = float(poll_interval)
@@ -150,6 +187,7 @@ class LocalSimulationOrchestrator:
         self.verbose = bool(verbose)
         self.sparse_upload = bool(sparse_upload)
         self.dp_sigma = float(dp_sigma)
+        self.dp_clip_norm = float(dp_clip_norm) if dp_clip_norm is not None else None
 
         # Path resolutions
         self.orchestrator_dir = Path(__file__).resolve().parent
@@ -175,6 +213,8 @@ class LocalSimulationOrchestrator:
         self.log_files: Dict[str, TextIO] = {}
         self._is_stopped = False
         self.start_time: Optional[float] = None
+        self.round_timings: Dict[int, float] = {}
+        self.simulation_metrics: Optional[Dict[str, Any]] = None
 
     def _log_orchestrator(self, message: str) -> None:
         """Log structured message to stdout and to orchestrator.log."""
@@ -182,7 +222,6 @@ class LocalSimulationOrchestrator:
         formatted = f"[Orchestrator] {message}"
         print(formatted)
 
-        # Write to orchestrator.log if log_dir is prepared
         if "orchestrator" not in self.log_files and self.log_dir.is_dir():
             try:
                 orch_log = self.log_dir / "orchestrator.log"
@@ -198,23 +237,7 @@ class LocalSimulationOrchestrator:
                 pass
 
     def validate_preflight(self) -> bool:
-        """
-        Validate environment prerequisites, SQLite partitions, and port availability.
-
-        Returns
-        -------
-        bool
-            True if all checks pass.
-
-        Raises
-        ------
-        ValueError
-            If clients < 1 or rounds < 1.
-        FileNotFoundError
-            If data directory or any client SQLite database is missing.
-        RuntimeError
-            If target port is already in use by another process.
-        """
+        """Validate environment prerequisites, SQLite partitions, and port availability."""
         if self.clients < 1:
             raise ValueError(f"clients must be >= 1, got {self.clients}")
         if self.rounds < 1:
@@ -239,8 +262,15 @@ class LocalSimulationOrchestrator:
                     log_file.unlink()
                 except Exception as e:
                     logger.debug("Failed to purge %s: %s", log_file, e)
+            for tel_file in list(self.log_dir.glob("client_*_telemetry.json")) + [
+                self.log_dir / "simulation_metrics.json"
+            ]:
+                if tel_file.exists():
+                    try:
+                        tel_file.unlink()
+                    except Exception as e:
+                        logger.debug("Failed to purge %s: %s", tel_file, e)
 
-        # Port validation
         if self.manage_server:
             if not check_port_available(self.port, self.connect_host):
                 raise RuntimeError(
@@ -251,14 +281,7 @@ class LocalSimulationOrchestrator:
         return True
 
     def start_server(self) -> subprocess.Popen:
-        """
-        Launch FastAPI aggregation server subprocess redirecting output to logs/server.log.
-
-        Returns
-        -------
-        subprocess.Popen
-            Running server process handle.
-        """
+        """Launch FastAPI aggregation server subprocess redirecting output to logs/server.log."""
         self.log_dir.mkdir(parents=True, exist_ok=True)
         server_log_path = self.log_dir / "server.log"
         self.log_files["server"] = open(server_log_path, "w", encoding="utf-8")
@@ -268,6 +291,9 @@ class LocalSimulationOrchestrator:
         env["PYTHONUNBUFFERED"] = "1"
         env["EXPECTED_CLIENTS"] = str(self.clients)
         env["GAMMA"] = str(self.gamma)
+        env["SEED"] = str(self.seed)
+        env["INIT_SCALE"] = str(self.init_scale)
+        env["GAMMA_DECAY"] = str(self.gamma_decay)
 
         cmd = [
             sys.executable,
@@ -275,8 +301,27 @@ class LocalSimulationOrchestrator:
             "--host", self.host,
             "--port", str(self.port),
             "--clients", str(self.clients),
+            "--seed", str(self.seed),
+            "--init-scale", str(self.init_scale),
             "--gamma", str(self.gamma),
+            "--gamma-decay", str(self.gamma_decay),
+            "--leiden-objective", self.leiden_objective,
+            "--leiden-iterations", str(self.leiden_iterations),
+            "--server-optimizer", self.server_optimizer,
+            "--server-momentum", str(self.server_momentum),
+            "--total-rounds", str(self.rounds),
         ]
+        if self.bias_gamma is not None:
+            cmd.extend(["--bias-gamma", str(self.bias_gamma)])
+        if self.leiden_resolution is not None:
+            cmd.extend(["--leiden-resolution", str(self.leiden_resolution)])
+        if self.recluster_interval is not None:
+            cmd.extend(["--recluster-interval", str(self.recluster_interval)])
+        if self.recluster_rounds is not None:
+            cmd.extend(["--recluster-rounds"] + [str(r) for r in self.recluster_rounds])
+        if self.server_lr is not None:
+            cmd.extend(["--server-lr", str(self.server_lr)])
+
         self._log_orchestrator(f"Starting Central FastAPI Server: {' '.join(cmd)}")
         self.server_process = subprocess.Popen(
             cmd,
@@ -289,28 +334,7 @@ class LocalSimulationOrchestrator:
         return self.server_process
 
     def wait_for_server_healthy(self, timeout: Optional[float] = None) -> Dict[str, Any]:
-        """
-        Poll /health endpoint until server responds HTTP 200 with healthy state.
-
-        Fails fast (<0.5s) if the server process terminates abruptly.
-
-        Parameters
-        ----------
-        timeout : Optional[float]
-            Maximum seconds to wait (defaults to self.health_timeout).
-
-        Returns
-        -------
-        Dict[str, Any]
-            Health payload returned by server.
-
-        Raises
-        ------
-        RuntimeError
-            If server subprocess terminates prematurely.
-        TimeoutError
-            If server does not become healthy within the timeout window.
-        """
+        """Poll /health endpoint until server responds HTTP 200 with healthy state."""
         effective_timeout = timeout if timeout is not None else self.health_timeout
         health_url = f"{self.effective_server_url}/health"
         deadline = time.time() + effective_timeout
@@ -323,7 +347,6 @@ class LocalSimulationOrchestrator:
                     f"Server process terminated unexpectedly with exit code {self.server_process.returncode}:\n{tail}"
                 )
 
-            # If managing a server process and port is still free, wait for it to bind
             if self.server_process and check_port_available(self.port, self.connect_host):
                 time.sleep(0.05)
                 continue
@@ -344,14 +367,7 @@ class LocalSimulationOrchestrator:
         raise TimeoutError(f"Server on {health_url} failed to become healthy within {effective_timeout}s.")
 
     def start_clients(self) -> Dict[int, subprocess.Popen]:
-        """
-        Launch all federated client worker processes concurrently.
-
-        Returns
-        -------
-        Dict[int, subprocess.Popen]
-            Mapping of client_id to active subprocess handle.
-        """
+        """Launch all federated client worker processes concurrently."""
         self.log_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         env["PYTHONPATH"] = str(self.workspace_root)
@@ -360,6 +376,7 @@ class LocalSimulationOrchestrator:
         for cid in range(1, self.clients + 1):
             db_path = self.data_dir / f"client_{cid}.db"
             client_log_path = self.log_dir / f"client_{cid}.log"
+            telemetry_path = self.log_dir / f"client_{cid}_telemetry.json"
             self.log_files[f"client_{cid}"] = open(client_log_path, "w", encoding="utf-8")
 
             cmd = [
@@ -371,15 +388,30 @@ class LocalSimulationOrchestrator:
                 "--rounds", str(self.rounds),
                 "--epochs_per_round", str(self.epochs),
                 "--lr", str(self.lr),
+                "--lr_decay", str(self.lr_decay),
                 "--latent_dim", str(self.latent_dim),
+                "--init_scale", str(self.init_scale),
+                "--lambda_anchor", str(self.lambda_anchor),
+                "--fedprox_mu", str(self.fedprox_mu),
+                "--telemetry_out", str(telemetry_path),
                 "--seed", str(self.seed + cid),
                 "--poll_interval", str(self.poll_interval),
                 "--poll_timeout", str(self.poll_timeout),
+                "--use_biases" if self.use_biases else "--no_biases",
             ]
+            if self.reg_bu is not None:
+                cmd.extend(["--reg_bu", str(self.reg_bu)])
+            if self.reg_bi is not None:
+                cmd.extend(["--reg_bi", str(self.reg_bi)])
+            if not self.enable_user_community_bias:
+                cmd.append("--no_user_community_bias")
             if self.sparse_upload:
                 cmd.append("--sparse_upload")
             if self.dp_sigma > 0.0:
                 cmd.extend(["--dp_sigma", str(self.dp_sigma)])
+            if self.dp_clip_norm is not None:
+                cmd.extend(["--dp_clip_norm", str(self.dp_clip_norm)])
+
             proc = subprocess.Popen(
                 cmd,
                 stdout=self.log_files[f"client_{cid}"],
@@ -396,22 +428,15 @@ class LocalSimulationOrchestrator:
         return self.client_processes
 
     def monitor_simulation(self) -> bool:
-        """
-        Poll round status, stream progress to stdout, and detect client failures.
-
-        Returns
-        -------
-        bool
-            True if all clients completed successfully; False if any crashed.
-        """
+        """Poll round status, stream progress to stdout, and detect client failures."""
         status_url = f"{self.effective_server_url}/api/v1/fl/round_status"
         last_reported_round = 0
         last_round_start = time.time()
+        self.round_timings = {}
 
         phase_names = {1: "Vanilla FedAvg", 2: "Leiden Clustering", 3: "Community Shrinkage"}
 
         while True:
-            # Check for server process crash
             if self.manage_server and self.server_process and self.server_process.poll() is not None:
                 tail = self._tail_log("server", lines=25)
                 self._log_orchestrator(
@@ -419,7 +444,6 @@ class LocalSimulationOrchestrator:
                 )
                 return False
 
-            # Check for client crashes
             for cid, proc in self.client_processes.items():
                 if proc.poll() is not None and proc.returncode != 0:
                     tail = self._tail_log(f"client_{cid}", lines=25)
@@ -428,11 +452,9 @@ class LocalSimulationOrchestrator:
                     )
                     return False
 
-            # Check if all clients finished
             if all(proc.poll() is not None for proc in self.client_processes.values()):
                 break
 
-            # Poll barrier status for progress updates
             try:
                 req = urllib.request.Request(status_url, headers={"User-Agent": "FedLCCF-Orchestrator"})
                 with urllib.request.urlopen(req, timeout=2.0) as resp:
@@ -443,6 +465,7 @@ class LocalSimulationOrchestrator:
 
                         if active_round != last_reported_round and st.get("round_completed"):
                             round_dur = time.time() - last_round_start
+                            self.round_timings[int(active_round)] = round(round_dur, 4)
                             p_name = phase_names.get(phase, f"Phase {phase}")
                             self._log_orchestrator(
                                 f"Round {active_round:02d}/{self.rounds:02d} Complete | "
@@ -463,23 +486,177 @@ class LocalSimulationOrchestrator:
 
             time.sleep(min(self.poll_interval, 0.5))
 
-        # Validate exit codes
         all_ok = all(proc.returncode == 0 for proc in self.client_processes.values())
         return all_ok
 
-    def run(self) -> int:
+    def aggregate_telemetry(self) -> Optional[Dict[str, Any]]:
         """
-        Execute the complete orchestrator lifecycle.
+        Aggregate per-client telemetry JSONs and server round timing into
+        log_dir/simulation_metrics.json strictly WITHOUT opening test.db.
+        """
+        client_payloads: Dict[int, Dict[str, Any]] = {}
+        for cid in range(1, self.clients + 1):
+            tel_path = self.log_dir / f"client_{cid}_telemetry.json"
+            if tel_path.exists():
+                with open(tel_path, "r", encoding="utf-8") as f:
+                    client_payloads[cid] = json.load(f)
 
-        Returns
-        -------
-        int
-            Exit status code (0 for success, non-zero for failure).
-        """
+        if not client_payloads:
+            return None
+
+        per_round_summary: List[Dict[str, Any]] = []
+        total_upload_bytes = 0
+        total_download_bytes = 0
+
+        for r in range(1, self.rounds + 1):
+            weighted_sq_err = 0.0
+            weighted_abs_err = 0.0
+            total_n = 0
+            r_up_bytes = 0
+            r_down_bytes = 0
+            per_client_round: Dict[str, Any] = {}
+
+            for cid, payload in sorted(client_payloads.items()):
+                r_entry = next(
+                    (item for item in payload.get("rounds", []) if int(item.get("round", -1)) == r),
+                    None,
+                )
+                if r_entry is None:
+                    continue
+                n_k = int(r_entry.get("test_count") or 0)
+                rmse_k = r_entry.get("test_rmse")
+                mae_k = r_entry.get("test_mae")
+                up_b = int(r_entry.get("upload_bytes") or 0)
+                down_b = int(r_entry.get("download_bytes") or 0)
+                r_up_bytes += up_b
+                r_down_bytes += down_b
+
+                if n_k > 0 and rmse_k is not None and mae_k is not None:
+                    weighted_sq_err += n_k * (float(rmse_k) ** 2)
+                    weighted_abs_err += n_k * float(mae_k)
+                    total_n += n_k
+
+                per_client_round[f"client_{cid}"] = {
+                    "train_loss": r_entry.get("train_loss"),
+                    "test_rmse": rmse_k,
+                    "test_mae": mae_k,
+                    "cold_rmse": r_entry.get("cold_rmse"),
+                    "test_count": n_k,
+                    "upload_bytes": up_b,
+                    "download_bytes": down_b,
+                    "train_duration_s": r_entry.get("train_duration_s"),
+                    "total_duration_s": r_entry.get("total_duration_s"),
+                }
+
+            total_upload_bytes += r_up_bytes
+            total_download_bytes += r_down_bytes
+
+            g_rmse = math.sqrt(weighted_sq_err / total_n) if total_n > 0 else None
+            g_mae = (weighted_abs_err / total_n) if total_n > 0 else None
+
+            round_rec = {
+                "round": r,
+                "global_rmse": round(g_rmse, 6) if g_rmse is not None else None,
+                "global_mae": round(g_mae, 6) if g_mae is not None else None,
+                "total_test_count": total_n,
+                "upload_bytes": r_up_bytes,
+                "download_bytes": r_down_bytes,
+                "server_round_duration_s": self.round_timings.get(r),
+                "clients": per_client_round,
+            }
+            per_round_summary.append(round_rec)
+            if g_rmse is not None and g_mae is not None:
+                c4_rmse = per_client_round.get("client_4", {}).get("test_rmse")
+                c4_str = f" | C4 RMSE={c4_rmse:.4f}" if c4_rmse is not None else ""
+                self._log_orchestrator(
+                    f"Telemetry [Round {r:02d}/{self.rounds:02d}] Global RMSE={g_rmse:.4f} | "
+                    f"Global MAE={g_mae:.4f}{c4_str} | Up={r_up_bytes}B Down={r_down_bytes}B"
+                )
+
+        # Final summary strictly from client telemetry
+        final_clients: Dict[str, Any] = {}
+        final_sq_err = 0.0
+        final_abs_err = 0.0
+        final_n = 0
+        for cid, payload in sorted(client_payloads.items()):
+            fin = payload.get("final_evaluation")
+            if fin is None and payload.get("rounds"):
+                last_r = payload["rounds"][-1]
+                fin = {
+                    "rmse": last_r.get("test_rmse"),
+                    "mae": last_r.get("test_mae"),
+                    "cold_rmse": last_r.get("cold_rmse"),
+                    "count": last_r.get("test_count", 0),
+                }
+            if fin is not None:
+                n_k = int(fin.get("count") or 0)
+                if n_k > 0 and fin.get("rmse") is not None and fin.get("mae") is not None:
+                    final_sq_err += n_k * (float(fin["rmse"]) ** 2)
+                    final_abs_err += n_k * float(fin["mae"])
+                    final_n += n_k
+                final_clients[f"client_{cid}"] = fin
+
+        final_global_rmse = math.sqrt(final_sq_err / final_n) if final_n > 0 else None
+        final_global_mae = (final_abs_err / final_n) if final_n > 0 else None
+
+        metrics_doc: Dict[str, Any] = {
+            "config": {
+                "rounds": self.rounds,
+                "clients": self.clients,
+                "epochs": self.epochs,
+                "lr": self.lr,
+                "lr_decay": self.lr_decay,
+                "latent_dim": self.latent_dim,
+                "init_scale": self.init_scale,
+                "gamma": self.gamma,
+                "gamma_decay": self.gamma_decay,
+                "bias_gamma": self.bias_gamma,
+                "use_biases": self.use_biases,
+                "lambda_anchor": self.lambda_anchor,
+                "enable_user_community_bias": self.enable_user_community_bias,
+                "fedprox_mu": self.fedprox_mu,
+                "leiden_objective": self.leiden_objective,
+                "leiden_resolution": self.leiden_resolution,
+                "leiden_iterations": self.leiden_iterations,
+                "recluster_interval": self.recluster_interval,
+                "recluster_rounds": self.recluster_rounds,
+                "server_optimizer": self.server_optimizer,
+                "server_lr": self.server_lr,
+                "server_momentum": self.server_momentum,
+                "sparse_upload": self.sparse_upload,
+                "dp_sigma": self.dp_sigma,
+                "dp_clip_norm": self.dp_clip_norm,
+                "seed": self.seed,
+            },
+            "final_metrics": {
+                "global_rmse": round(final_global_rmse, 6) if final_global_rmse is not None else None,
+                "global_mae": round(final_global_mae, 6) if final_global_mae is not None else None,
+                "total_test_count": final_n,
+                "total_upload_bytes": total_upload_bytes,
+                "total_download_bytes": total_download_bytes,
+                "clients": final_clients,
+            },
+            "rounds": per_round_summary,
+        }
+
+        out_path = self.log_dir / "simulation_metrics.json"
+        tmp_path = out_path.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(metrics_doc, f, indent=2)
+        tmp_path.replace(out_path)
+        self.simulation_metrics = metrics_doc
+        self._log_orchestrator(f"Saved aggregated simulation telemetry to {out_path}")
+        return metrics_doc
+
+    def run(self) -> int:
+        """Execute the complete orchestrator lifecycle."""
         self.start_time = time.time()
         print("=" * 80)
         print(f"Fed-LCCF Local Simulation Orchestrator (Mode: {self.mode})")
-        print(f"Rounds: {self.rounds} | Clients: {self.clients} | Port: {self.port} | Gamma: {self.gamma}")
+        print(
+            f"Rounds: {self.rounds} | Clients: {self.clients} | Port: {self.port} | "
+            f"Gamma: {self.gamma} | Biases: {self.use_biases} | Leiden: {self.leiden_objective}"
+        )
         print(f"Logs: {self.log_dir}")
         print("=" * 80)
 
@@ -508,6 +685,7 @@ class LocalSimulationOrchestrator:
                 elapsed = time.time() - self.start_time
                 if success:
                     self._log_orchestrator("All clients completed successfully.")
+                    self.aggregate_telemetry()
                     print("=" * 80)
                     print(f"[PASS] {self.rounds}-Round Simulation Completed Successfully in {elapsed:.2f}s!")
                     print(f"All client and server logs saved to: {self.log_dir}")
@@ -535,7 +713,6 @@ class LocalSimulationOrchestrator:
         if self.server_process and self.manage_server:
             procs.append(self.server_process)
 
-        # Step 1: Graceful SIGTERM / terminate
         for p in procs:
             if p and p.poll() is None:
                 try:
@@ -543,10 +720,8 @@ class LocalSimulationOrchestrator:
                 except Exception:
                     pass
 
-        # Step 2: Brief wait for graceful exit
         time.sleep(0.5)
 
-        # Step 3: Forceful recursive tree kill
         for p in procs:
             if p and p.poll() is None:
                 try:
@@ -560,7 +735,6 @@ class LocalSimulationOrchestrator:
             except Exception:
                 pass
 
-        # Step 4: Flush and close all open log files
         for name, handle in list(self.log_files.items()):
             try:
                 handle.flush()
@@ -623,14 +797,34 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--clean-logs", action="store_true", help="Clean old logs before execution")
     parser.add_argument("--epochs", type=int, default=5, help="Local SGD epochs per round")
     parser.add_argument("--lr", type=float, default=0.01, help="SGD learning rate")
+    parser.add_argument("--lr-decay", type=float, default=0.89, help="Exponential LR decay factor per round")
     parser.add_argument("--latent-dim", type=int, default=32, help="Latent factor dimension d")
+    parser.add_argument("--init-scale", type=float, default=0.01, help="Factor initialization std dev")
     parser.add_argument("--gamma", type=float, default=10.0, help="Phase 3 shrinkage parameter gamma")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for client workers")
+    parser.add_argument("--gamma-decay", type=float, default=0.88, help="Phase 3 shrinkage decay factor")
+    parser.add_argument("--bias-gamma", type=float, default=4.0, help="Phase 3 item bias shrinkage gamma")
+    parser.add_argument("--use-biases", dest="use_biases", action="store_true", default=True, help="Enable Biased MF")
+    parser.add_argument("--no-biases", dest="use_biases", action="store_false", help="Disable Biased MF (Pure MF mode)")
+    parser.add_argument("--reg-bu", type=float, default=None, help="User bias L2 regularization")
+    parser.add_argument("--reg-bi", type=float, default=None, help="Item bias L2 regularization")
+    parser.add_argument("--lambda-anchor", type=float, default=0.02, help="Phase 3 centroid anchoring penalty")
+    parser.add_argument("--no-user-community-bias", dest="enable_user_community_bias", action="store_false", default=True, help="Disable private B_{u,c}")
+    parser.add_argument("--fedprox-mu", type=float, default=0.02, help="Client-side FedProx proximal mu")
+    parser.add_argument("--leiden-objective", choices=["modularity", "rb", "cpm"], default="rb", help="Leiden objective")
+    parser.add_argument("--leiden-resolution", type=float, default=1.5, help="Leiden resolution parameter")
+    parser.add_argument("--leiden-iterations", type=int, default=5, help="Leiden refinement iterations")
+    parser.add_argument("--recluster-interval", type=int, default=5, help="Dynamic re-clustering interval (0 to disable)")
+    parser.add_argument("--recluster-rounds", nargs="+", default=None, help="Explicit re-clustering rounds")
+    parser.add_argument("--server-optimizer", choices=["fedavg", "fedavgm", "fedadam"], default="fedavgm", help="Server optimizer")
+    parser.add_argument("--server-lr", type=float, default=None, help="Server optimizer learning rate")
+    parser.add_argument("--server-momentum", type=float, default=0.25, help="Server momentum for fedavgm")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for client workers and server")
     parser.add_argument("--health-timeout", type=float, default=30.0, help="Max seconds to await server /health")
     parser.add_argument("--poll-interval", type=float, default=1.0, help="Polling interval in seconds")
     parser.add_argument("--poll-timeout", type=float, default=120.0, help="Client polling timeout in seconds")
     parser.add_argument("--sparse-upload", action="store_true", help="Enable sparse client uploads (observed items only)")
     parser.add_argument("--dp-sigma", type=float, default=0.0, help="Differential Privacy Gaussian noise sigma")
+    parser.add_argument("--dp-clip-norm", type=float, default=None, help="Differential Privacy L2 clipping norm")
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose debug logging")
     return parser.parse_args(argv)
 
@@ -652,8 +846,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         mode=args.mode,
         epochs=args.epochs,
         lr=args.lr,
+        lr_decay=args.lr_decay,
         latent_dim=args.latent_dim,
+        init_scale=args.init_scale,
         gamma=args.gamma,
+        gamma_decay=args.gamma_decay,
+        bias_gamma=args.bias_gamma,
+        use_biases=args.use_biases,
+        reg_bu=args.reg_bu,
+        reg_bi=args.reg_bi,
+        lambda_anchor=args.lambda_anchor,
+        enable_user_community_bias=args.enable_user_community_bias,
+        fedprox_mu=args.fedprox_mu,
+        leiden_objective=args.leiden_objective,
+        leiden_resolution=args.leiden_resolution,
+        leiden_iterations=args.leiden_iterations,
+        recluster_interval=args.recluster_interval,
+        recluster_rounds=args.recluster_rounds,
+        server_optimizer=args.server_optimizer,
+        server_lr=args.server_lr,
+        server_momentum=args.server_momentum,
         seed=args.seed,
         health_timeout=args.health_timeout,
         poll_interval=args.poll_interval,
@@ -662,6 +874,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         verbose=args.verbose,
         sparse_upload=args.sparse_upload,
         dp_sigma=args.dp_sigma,
+        dp_clip_norm=args.dp_clip_norm,
     )
     return orc.run()
 

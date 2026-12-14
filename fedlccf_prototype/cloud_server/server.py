@@ -24,14 +24,25 @@ from pydantic import BaseModel, Field, model_validator
 
 from fedlccf_prototype.cloud_server.aggregator import (
     DEFAULT_GAMMA,
+    DEFAULT_GAMMA_DECAY,
+    DEFAULT_INIT_SCALE,
     DEFAULT_LATENT_DIM,
     DEFAULT_NUM_ITEMS,
     DEFAULT_RANDOM_SEED,
+    DEFAULT_SERVER_MOMENTUM,
+    DEFAULT_SERVER_OPTIMIZER,
+    FORBIDDEN_PRIVATE_KEYS,
     FederatedAggregator,
+    SUPPORTED_SERVER_OPTIMIZERS,
 )
 from fedlccf_prototype.cloud_server.barrier import (
     DEFAULT_EXPECTED_CLIENTS,
     RoundBarrierManager,
+)
+from fedlccf_prototype.cloud_server.leiden_engine import (
+    DEFAULT_LEIDEN_ITERATIONS,
+    DEFAULT_LEIDEN_OBJECTIVE,
+    SUPPORTED_LEIDEN_OBJECTIVES,
 )
 
 logger = logging.getLogger("fedlccf.server")
@@ -50,13 +61,26 @@ class FactorUploadRequest(BaseModel):
     num_items: Optional[int] = Field(None, description="Total item catalog size when sparse")
     observed_indices: Optional[List[int]] = Field(None, description="0-based observed item IDs when sparse")
     sparse_item_factors: Optional[List[List[float]]] = Field(None, description="Observed item factors (|I_obs| x d)")
+    sparse_item_biases: Optional[List[float]] = Field(None, description="Observed item biases (|I_obs|)")
     sparse_item_counts: Optional[List[int]] = Field(None, description="Observed item counts (|I_obs|)")
     item_factors: Optional[List[List[float]]] = Field(None, description="Item factor matrix (1682 x 32)")
+    item_biases: Optional[List[float]] = Field(None, description="Item bias vector (length 1682)")
     factors: Optional[List[List[float]]] = Field(None, description="Legacy alias for item_factors")
     item_counts: Optional[List[int]] = Field(None, description="Item interaction frequency vector (length 1682)")
     counts: Optional[List[int]] = Field(None, description="Legacy alias for item_counts")
     num_samples: Optional[int] = Field(0, description="Total local ratings count")
     local_loss: Optional[float] = Field(0.0, description="Training loss after local epoch")
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_private_user_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            forbidden = set(data.keys()) & FORBIDDEN_PRIVATE_KEYS
+            if forbidden:
+                raise ValueError(
+                    f"Privacy violation: user-level private field(s) {sorted(forbidden)} are forbidden."
+                )
+        return data
 
     @model_validator(mode="after")
     def validate_factors_and_counts(self) -> "FactorUploadRequest":
@@ -69,6 +93,13 @@ class FactorUploadRequest(BaseModel):
             ):
                 raise ValueError(
                     "Sparse upload requires 'observed_indices', 'sparse_item_factors', and 'sparse_item_counts'."
+                )
+            if (
+                self.sparse_item_biases is not None
+                and len(self.sparse_item_biases) != len(self.observed_indices)
+            ):
+                raise ValueError(
+                    "Sparse upload 'sparse_item_biases' length must match 'observed_indices'."
                 )
             self.is_sparse = True
             return self
@@ -98,16 +129,21 @@ class FactorUploadResponse(BaseModel):
 
 
 class GlobalFactorsResponse(BaseModel):
-    """Global aggregated factors and community partition response."""
+    """Global aggregated factors, biases, and community partition response."""
 
     round: int
     phase: int
     global_factors: List[List[float]]
     factors: Optional[List[List[float]]] = None
     training_factors: Optional[List[List[float]]] = None
+    global_biases: Optional[List[float]] = None
+    training_biases: Optional[List[float]] = None
     community_map: Optional[Dict[str, int]] = None
     centroids: Optional[Dict[str, List[float]]] = None
+    bias_centroids: Optional[Dict[str, float]] = None
     num_communities: Optional[int] = None
+    leiden_objective: Optional[str] = None
+    leiden_resolution: Optional[float] = None
 
 
 class RoundStatusResponse(BaseModel):
@@ -136,18 +172,80 @@ class HealthResponse(BaseModel):
 # Application Factory
 # ------------------------------------------------------------------------------
 
+def _parse_recluster_rounds(raw_val: Any) -> Optional[List[int]]:
+    """Parse re-clustering round indices from None, CSV string, or list of strings/ints."""
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, str):
+        tokens = [t.strip() for t in raw_val.replace(" ", ",").split(",") if t.strip()]
+        return [int(t) for t in tokens] if tokens else None
+    if isinstance(raw_val, (list, tuple)):
+        out: List[int] = []
+        for item in raw_val:
+            if isinstance(item, str):
+                out.extend(int(t.strip()) for t in item.replace(" ", ",").split(",") if t.strip())
+            else:
+                out.append(int(item))
+        return out if out else None
+    return [int(raw_val)]
+
+
 def create_app(
     expected_clients: Optional[int] = None,
     num_items: int = DEFAULT_NUM_ITEMS,
     latent_dim: int = DEFAULT_LATENT_DIM,
     gamma: Optional[float] = None,
-    seed: int = DEFAULT_RANDOM_SEED,
+    seed: Optional[int] = None,
+    init_scale: Optional[float] = None,
+    gamma_decay: Optional[float] = None,
+    bias_gamma: Optional[float] = None,
+    leiden_objective: Optional[str] = None,
+    leiden_resolution: Optional[float] = None,
+    leiden_iterations: Optional[int] = None,
+    recluster_interval: Optional[int] = None,
+    recluster_rounds: Optional[List[int]] = None,
+    total_rounds: Optional[int] = None,
+    server_optimizer: Optional[str] = None,
+    server_lr: Optional[float] = None,
+    server_momentum: Optional[float] = None,
 ) -> FastAPI:
     """Construct and configure the Fed-LCCF FastAPI central server."""
     if expected_clients is None:
         expected_clients = int(os.environ.get("EXPECTED_CLIENTS", DEFAULT_EXPECTED_CLIENTS))
     if gamma is None:
         gamma = float(os.environ.get("GAMMA", DEFAULT_GAMMA))
+    if seed is None:
+        seed = int(os.environ.get("SEED", DEFAULT_RANDOM_SEED))
+    if init_scale is None:
+        env_init = os.environ.get("INIT_SCALE")
+        init_scale = float(env_init) if env_init else DEFAULT_INIT_SCALE
+    if gamma_decay is None:
+        env_decay = os.environ.get("GAMMA_DECAY")
+        gamma_decay = float(env_decay) if env_decay else DEFAULT_GAMMA_DECAY
+    if bias_gamma is None and os.environ.get("BIAS_GAMMA"):
+        bias_gamma = float(os.environ["BIAS_GAMMA"])
+    if leiden_objective is None:
+        leiden_objective = os.environ.get("LEIDEN_OBJECTIVE", DEFAULT_LEIDEN_OBJECTIVE)
+    if leiden_resolution is None and os.environ.get("LEIDEN_RESOLUTION"):
+        leiden_resolution = float(os.environ["LEIDEN_RESOLUTION"])
+    if leiden_iterations is None:
+        env_iter = os.environ.get("LEIDEN_ITERATIONS")
+        leiden_iterations = int(env_iter) if env_iter else DEFAULT_LEIDEN_ITERATIONS
+    if recluster_interval is None and os.environ.get("RECLUSTER_INTERVAL"):
+        recluster_interval = int(os.environ["RECLUSTER_INTERVAL"])
+    if recluster_rounds is None and os.environ.get("RECLUSTER_ROUNDS"):
+        recluster_rounds = _parse_recluster_rounds(os.environ["RECLUSTER_ROUNDS"])
+    else:
+        recluster_rounds = _parse_recluster_rounds(recluster_rounds)
+    if total_rounds is None and os.environ.get("TOTAL_ROUNDS"):
+        total_rounds = int(os.environ["TOTAL_ROUNDS"])
+    if server_optimizer is None:
+        server_optimizer = os.environ.get("SERVER_OPTIMIZER", DEFAULT_SERVER_OPTIMIZER)
+    if server_lr is None and os.environ.get("SERVER_LR"):
+        server_lr = float(os.environ["SERVER_LR"])
+    if server_momentum is None:
+        env_mom = os.environ.get("SERVER_MOMENTUM")
+        server_momentum = float(env_mom) if env_mom else DEFAULT_SERVER_MOMENTUM
 
     app = FastAPI(
         title="Fed-LCCF Central Aggregation Server",
@@ -169,7 +267,19 @@ def create_app(
         num_items=num_items,
         latent_dim=latent_dim,
         gamma=gamma,
+        gamma_decay=gamma_decay,
         random_state=seed,
+        init_scale=init_scale,
+        bias_gamma=bias_gamma,
+        leiden_objective=leiden_objective,
+        leiden_resolution=leiden_resolution,
+        leiden_iterations=leiden_iterations,
+        recluster_rounds=recluster_rounds,
+        recluster_interval=recluster_interval,
+        total_rounds=total_rounds,
+        server_optimizer=server_optimizer,
+        server_lr=server_lr,
+        server_momentum=server_momentum,
     )
     start_time = time.time()
 
@@ -343,7 +453,68 @@ def parse_args(args=None) -> argparse.Namespace:
     parser.add_argument("--host", type=str, default="0.0.0.0", help="Host interface (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8000, help="Port to bind (default: 8000)")
     parser.add_argument("--clients", type=int, default=DEFAULT_EXPECTED_CLIENTS, help="Expected clients (default: 4)")
+    parser.add_argument("--seed", type=int, default=DEFAULT_RANDOM_SEED, help="Random seed (default: 42)")
+    parser.add_argument(
+        "--init-scale", "--init_scale", dest="init_scale",
+        type=float, default=DEFAULT_INIT_SCALE,
+        help="Gaussian std for Round 0 seed factors (default: 0.01)",
+    )
     parser.add_argument("--gamma", type=float, default=DEFAULT_GAMMA, help="Shrinkage gamma (default: 10.0)")
+    parser.add_argument(
+        "--gamma-decay", "--gamma_decay", dest="gamma_decay",
+        type=float, default=DEFAULT_GAMMA_DECAY,
+        help="Per-round shrinkage decay factor in Phase 3 (default: 0.88)",
+    )
+    parser.add_argument(
+        "--bias-gamma", "--bias_gamma", dest="bias_gamma",
+        type=float, default=None,
+        help="Shrinkage gamma for item biases (defaults to --gamma)",
+    )
+    parser.add_argument(
+        "--leiden-objective", "--leiden_objective", dest="leiden_objective",
+        type=str, default=DEFAULT_LEIDEN_OBJECTIVE, choices=list(SUPPORTED_LEIDEN_OBJECTIVES),
+        help="Leiden partition objective (default: modularity)",
+    )
+    parser.add_argument(
+        "--leiden-resolution", "--leiden_resolution", dest="leiden_resolution",
+        type=float, default=None,
+        help="Leiden resolution parameter (defaults by objective)",
+    )
+    parser.add_argument(
+        "--leiden-iterations", "--leiden_iterations", dest="leiden_iterations",
+        type=int, default=DEFAULT_LEIDEN_ITERATIONS,
+        help="Leiden refinement iterations (default: 2)",
+    )
+    parser.add_argument(
+        "--recluster-interval", "--recluster_interval", dest="recluster_interval",
+        type=int, default=None,
+        help="Re-cluster every N rounds after Round 5 (default: None)",
+    )
+    parser.add_argument(
+        "--recluster-rounds", "--recluster_rounds", dest="recluster_rounds",
+        nargs="+", default=None,
+        help="Explicit rounds for dynamic Leiden re-clustering (e.g. 5 10 15 or 5,10,15)",
+    )
+    parser.add_argument(
+        "--server-optimizer", "--server_optimizer", dest="server_optimizer",
+        type=str, default=DEFAULT_SERVER_OPTIMIZER, choices=list(SUPPORTED_SERVER_OPTIMIZERS),
+        help="Server-side optimizer (default: fedavg)",
+    )
+    parser.add_argument(
+        "--server-lr", "--server_lr", dest="server_lr",
+        type=float, default=None,
+        help="Server learning rate (defaults: 1.0 for fedavg/fedavgm, 0.02 for fedadam)",
+    )
+    parser.add_argument(
+        "--server-momentum", "--server_momentum", dest="server_momentum",
+        type=float, default=DEFAULT_SERVER_MOMENTUM,
+        help="Server momentum for fedavgm (default: 0.9)",
+    )
+    parser.add_argument(
+        "--total-rounds", "--total_rounds", dest="total_rounds",
+        type=int, default=None,
+        help="Total training rounds (skips re-clustering on final round when set)",
+    )
     parser.add_argument("--reload", action="store_true", help="Enable uvicorn auto-reload")
     return parser.parse_args(args)
 
@@ -356,11 +527,48 @@ def main() -> None:
     args = parse_args()
     logger.info("Starting Fed-LCCF Central Aggregation Server on %s:%d...", args.host, args.port)
 
+    recluster_rounds = _parse_recluster_rounds(args.recluster_rounds)
+
     os.environ["EXPECTED_CLIENTS"] = str(args.clients)
     os.environ["GAMMA"] = str(args.gamma)
+    os.environ["SEED"] = str(args.seed)
+    os.environ["INIT_SCALE"] = str(args.init_scale)
+    os.environ["GAMMA_DECAY"] = str(args.gamma_decay)
+    os.environ["LEIDEN_OBJECTIVE"] = str(args.leiden_objective)
+    os.environ["LEIDEN_ITERATIONS"] = str(args.leiden_iterations)
+    os.environ["SERVER_OPTIMIZER"] = str(args.server_optimizer)
+    os.environ["SERVER_MOMENTUM"] = str(args.server_momentum)
+    if args.bias_gamma is not None:
+        os.environ["BIAS_GAMMA"] = str(args.bias_gamma)
+    if args.leiden_resolution is not None:
+        os.environ["LEIDEN_RESOLUTION"] = str(args.leiden_resolution)
+    if args.recluster_interval is not None:
+        os.environ["RECLUSTER_INTERVAL"] = str(args.recluster_interval)
+    if recluster_rounds is not None:
+        os.environ["RECLUSTER_ROUNDS"] = ",".join(str(r) for r in recluster_rounds)
+    if args.server_lr is not None:
+        os.environ["SERVER_LR"] = str(args.server_lr)
+    if args.total_rounds is not None:
+        os.environ["TOTAL_ROUNDS"] = str(args.total_rounds)
 
     global app
-    app = create_app(expected_clients=args.clients, gamma=args.gamma)
+    app = create_app(
+        expected_clients=args.clients,
+        gamma=args.gamma,
+        seed=args.seed,
+        init_scale=args.init_scale,
+        gamma_decay=args.gamma_decay,
+        bias_gamma=args.bias_gamma,
+        leiden_objective=args.leiden_objective,
+        leiden_resolution=args.leiden_resolution,
+        leiden_iterations=args.leiden_iterations,
+        recluster_interval=args.recluster_interval,
+        recluster_rounds=recluster_rounds,
+        total_rounds=args.total_rounds,
+        server_optimizer=args.server_optimizer,
+        server_lr=args.server_lr,
+        server_momentum=args.server_momentum,
+    )
     if "fedlccf_prototype.cloud_server.server" in sys.modules:
         sys.modules["fedlccf_prototype.cloud_server.server"].app = app
 

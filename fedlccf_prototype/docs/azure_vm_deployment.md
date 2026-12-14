@@ -1,100 +1,85 @@
 # Hướng Dẫn Triển Khai Fed-LCCF Trên Azure Virtual Machine (Ubuntu 22.04 LTS)
 
-Tài liệu này cung cấp hướng dẫn chi tiết, từng bước từ thiết lập hạ tầng đám mây Microsoft Azure, cấu hình máy chủ ảo Ubuntu Server 22.04 LTS, triển khai Central Aggregation Server chạy vĩnh viễn dưới dạng `systemd` service (hoặc Docker), cho đến việc kết nối các Client học liên hiệp từ xa qua mạng Internet công cộng với các chuẩn mực bảo mật cao cấp.
+Tài liệu này cung cấp hướng dẫn chi tiết, từng bước từ thiết lập hạ tầng đám mây Microsoft Azure (mô hình 1 Server VM + 4 Client VMs phân tán thực tế), cấu hình máy chủ ảo Ubuntu Server 22.04 LTS, triển khai Central Aggregation Server chạy vĩnh viễn dưới dạng `systemd` service (hoặc Docker), cho đến việc phân phối dữ liệu cô lập (`client_{k}.db` & `client_{k}_test.db` — **tuyệt đối không cấp `test.db` chung cho Client VM**), kết nối các Client Agent từ xa qua mạng Internet với các chuẩn mực bảo mật cao cấp và thu thập telemetry.
 
 ---
 
 ## Mục Lục
-1. [Tổng Quan Kiến Trúc Triển Khai Phân Tán](#1-tổng-quan-kiến-trúc-triển-khai-phân-tán)
+1. [Tổng Quan Kiến Trúc Triển Khai Phân Tán 4-VM](#1-tổng-quan-kiến-trúc-triển-khai-phân-tán-4-vm)
 2. [Bước 1: Khởi Tạo Azure Virtual Machine](#2-bước-1-khởi-tạo-azure-virtual-machine)
 3. [Bước 2: Cấu Hình Network Security Group (NSG)](#3-bước-2-cấu-hình-network-security-group-nsg)
 4. [Bước 3: Cài Đặt Môi Trường Máy Chủ (VM Provisioning)](#4-bước-3-cài-đặt-môi-trường-máy-chủ-vm-provisioning)
 5. [Bước 4: Triển Khai Central Server Dưới Dạng Systemd Service](#5-bước-4-triển-khai-central-server-dưới-dạng-systemd-service)
-6. [Bước 5: Cấu Hình và Kết Nối Client Từ Xa (Remote Client Agents)](#6-bước-5-cấu-hình-và-kết-nối-client-từ-xa-remote-client-agents)
+6. [Bước 5: Phân Phối Dữ Liệu Cô Lập & Kết Nối 4 Client VMs Từ Xa](#6-bước-5-phân-phối-dữ-liệu-cô-lập--kết-nối-4-client-vms-từ-xa)
 7. [Bước 6: Tùy Chọn Triển Khai Bằng Docker Compose Trên Azure VM](#7-bước-6-tùy-chọn-triển-khai-bằng-docker-compose-trên-azure-vm)
 8. [Bước 7: Khuyến Nghị Bảo Mật Nâng Cao (UFW & Nginx SSL/TLS)](#8-bước-7-khuyến-nghị-bảo-mật-nâng-cao-ufw--nginx-ssltls)
+9. [Tổng Kết & Checklist Sẵn Sàng 4-VM](#9-tổng-kết--checklist-sẵn-sàng-4-vm)
 
 ---
 
-## 1. Tổng Quan Kiến Trúc Triển Khai Phân Tán
+## 1. Tổng Quan Kiến Trúc Triển Khai Phân Tán 4-VM
 
-Trong kịch bản triển khai phân tán thực tế của hệ thống **Fed-LCCF**:
-- **Central Aggregation Server** được đặt trên máy chủ ảo Azure (Azure Virtual Machine) với địa chỉ IP tĩnh công khai (Public IP). Máy chủ này giữ vai trò:
-  - Tiếp nhận các ma trận đặc trưng vật phẩm $V_k$ ($1682 \times 32$) và vector tần suất $n_k$ từ các client qua giao thức HTTP/HTTPS.
-  - Quản lý cơ chế đồng bộ rào cản vòng học (Round Barrier Synchronization) đảm bảo đủ 4 client trước khi tổng hợp.
-  - Thực thi gom cụm đồ thị Leiden phân tích cộng đồng vật phẩm sau Round 5 và tính toán tâm cụm $\mu_c$.
-  - Phân phối trọng số toàn cục đã co rút (Community Shrinkage) về cho các client.
-- **Client Agents** chạy phân tán trên máy trạm của các thành viên trong nhóm nghiên cứu hoặc các máy ảo biên (Edge Devices).
-- **Nguyên Tắc Bảo Mật Quyền Riêng Tư (Strict Privacy Guarantee)**:
-  - Ma trận đặc trưng người dùng $U_k$ (User Latent Matrix) cùng toàn bộ lịch sử đánh giá cá nhân lưu trong tệp SQLite cục bộ (`client_k.db`) được giữ an toàn tuyệt đối trên máy trạm của client.
-  - Không có bất kỳ thông tin nhận dạng người dùng nào bị gửi lên Azure VM.
+Trong mô hình triển khai thực tế đa nút của **Fed-LCCF**:
+- **Central Aggregation Server (Azure VM Trung Tâm)** chạy FastAPI trên cổng `8000` (hoặc sau Nginx HTTPS `443`), thực hiện:
+  - Điều phối rào cản đồng bộ 4/4 Client mỗi vòng (`RoundBarrierManager`).
+  - Tổng hợp trọng số vật phẩm bằng **FedAvgM** (`--server-optimizer fedavgm`, `--server-momentum 0.25`).
+  - Chạy **Leiden RBConfiguration** động (`--leiden-objective rb`, `--leiden-resolution 1.5`, tái phân cụm mỗi 5 vòng tại Round 5, 10, 15).
+  - Áp dụng **Dual Community Shrinkage** lên cả đặc trưng vật phẩm $v_i$ ($\gamma=10.0$) và thiên lệch vật phẩm $b_i$ ($\gamma_b=4.0$).
+- **4 Client VMs / Máy Trạm Chi Nhánh Độc Lập**:
+  - Mỗi nút Client $k \in \{1, 2, 3, 4\}$ chạy `client_agent.py` với phân mảnh riêng của mình (`client_{k}.db` để huấn luyện và `client_{k}_test.db` để tự đánh giá cục bộ).
+  - **Không rò rỉ dữ liệu liên chi nhánh**: VM của Client $k$ **không lưu `test.db` dùng chung** và **không lưu `client_{j}.db` ($j \neq k$)**.
+- **Nguyên Tắc Bảo Mật Quyền Riêng Tư (Strict Privacy Boundary)**:
+  - $\mu_k$, $b_u$, $U_k \in \mathbb{R}^{943 \times 32}$ và $B_{u,c}$ nằm hoàn toàn trong bộ nhớ của từng Client VM.
+  - Mạng truyền thông chỉ truyền `sparse_item_factors`, `sparse_item_biases`, `sparse_item_counts` (với tùy chọn Differential Privacy `--dp-sigma` & `--dp-clip-norm`), hoàn toàn không dùng side-features.
 
 ```
-+--------------------------------------------------------------------------+
-|                     MICROSOFT AZURE CLOUD (Ubuntu 22.04)                 |
-|                                                                          |
-|   +------------------------------------------------------------------+   |
-|   | Azure Network Security Group (NSG)                               |   |
-|   |  - Port 22: SSH (Chỉ cho phép IP Admin)                          |   |
-|   |  - Port 8000: FastAPI Server (Hoặc Port 443 Nginx HTTPS Reverse) |   |
-|   +---------------------------------+--------------------------------+   |
-|                                     |                                    |
-|   +---------------------------------v--------------------------------+   |
-|   | Fed-LCCF Aggregator Service (systemd: fedlccf-server.service)    |   |
-|   |  - Host: 0.0.0.0 | Port: 8000 | Expected Clients: 4 | Gamma: 10.0|   |
-|   |  - REST API: /health, /upload_factors, /get_global_factors       |   |
-|   +------------------------------------------------------------------+   |
-+-------------------------------------^------------------------------------+
-                                      |
-                 INTERNET (HTTP / HTTPS / REST API)
-                                      |
-        +-----------------------------+-----------------------------+
-        |                             |                             |
-+-------v-------+             +-------v-------+             +-------v-------+
-| Local Client 1|             | Local Client 2|             | Local Client 4|
-| Máy trạm 1    |             | Máy trạm 2    |             | Máy trạm 4    |
-| client_1.db   |             | client_2.db   |             | client_4.db   |
-| Local MF SGD  |             | Local MF SGD  |             | Cold-Start MF |
-+---------------+             +---------------+             +---------------+
++-------------------------------------------------------------------------------+
+|                     MICROSOFT AZURE CLOUD (Ubuntu 22.04)                      |
+|                                                                               |
+|   +-----------------------------------------------------------------------+   |
+|   | Azure Network Security Group (NSG)                                    |   |
+|   |  - Port 22: SSH (Chỉ IP Admin) | Port 8000/443: FastAPI / Nginx HTTPS |   |
+|   +-----------------------------------+-----------------------------------+   |
+|                                       |                                       |
+|   +-----------------------------------v-----------------------------------+   |
+|   | Central Server VM (systemd: fedlccf-server.service)                   |   |
+|   |  - FedAvgM (momentum=0.25) + Leiden RBConfiguration (res=1.5, R5/10/15)|  |
+|   |  - Dual Shrinkage (gamma=10.0, bias_gamma=4.0, gamma_decay=0.88)      |   |
+|   +-----------------------------------------------------------------------+   |
++---------------------------------------^---------------------------------------+
+                                        |
+                   INTERNET (HTTP / HTTPS REST API + GZip)
+                                        |
+         +------------------------------+------------------------------+
+         |                              |                              |
++--------v--------+            +--------v--------+            +--------v--------+
+| Client VM 1     |            | Client VM 2..3  |            | Client VM 4     |
+| client_1.db     |            | client_{k}.db   |            | client_4.db     |
+| client_1_test.db|            | client_{k}_test |            | client_4_test.db|
+| Biased MF + Prox|            | Biased MF + Prox|            | Cold-Start 51.8%|
++-----------------+            +-----------------+            +-----------------+
 ```
 
 ---
 
 ## 2. Bước 1: Khởi Tạo Azure Virtual Machine
 
-Bạn có thể tạo Azure VM thông qua giao diện đồ họa **Azure Portal** hoặc bằng dòng lệnh **Azure CLI**.
-
-### 2.1. Cấu hình khuyến nghị
-- **Subscription**: Gói thuê bao Azure của bạn (Ví dụ: Azure for Students, Pay-As-You-Go).
+### 2.1. Cấu hình khuyến nghị cho Server VM (và các Client VMs nếu chạy hoàn toàn trên Cloud)
 - **Resource Group**: `rg-fedlccf`
-- **Region**: `Southeast Asia` (Singapore) hoặc `East Asia` (Hong Kong) nhằm đạt độ trễ mạng thấp nhất từ Việt Nam.
-- **Operating System Image**: `Ubuntu Server 22.04 LTS - x64 Gen2`.
-- **VM Sizing (Kích thước phần cứng)**:
-  - **Khuyến nghị chuẩn**: `Standard_B2s` (2 vCPUs, 4 GiB RAM, ~0.04 USD/giờ) — Tối ưu chi phí cho các đợt huấn luyện đồ thị và phục vụ API liên tục.
-  - **Hiệu năng cao**: `Standard_D2s_v5` (2 vCPUs, 8 GiB RAM) — Đáp ứng nhu cầu tính toán ma trận tương đồng cosine lớn và nhiều vòng học.
-- **Authentication type**: `SSH public key` (Khuyến nghị sử dụng cặp khóa SSH để đảm bảo an ninh thay vì mật khẩu).
-- **Username**: `azureuser`
+- **Region**: `Southeast Asia` (Singapore) hoặc `East Asia` (Hong Kong) để giảm độ trễ từ Việt Nam.
+- **OS Image**: `Ubuntu Server 22.04 LTS - x64 Gen2`.
+- **VM Sizing**:
+  - Server VM: `Standard_B2s` (2 vCPUs, 4 GiB RAM) hoặc `Standard_D2s_v5` (2 vCPUs, 8 GiB RAM) cho đồ thị Leiden nhanh hơn.
+  - Client VMs (nếu triển khai 4 VM client trên Azure): `Standard_B2s` hoặc `Standard_B1ms` cho mỗi chi nhánh.
+- **Authentication**: `SSH public key` (`azureuser`).
 
-### 2.2. Tạo cặp khóa SSH trên máy cá nhân
-Nếu chưa có khóa SSH, mở terminal trên máy tính của bạn và khởi tạo:
-
+### 2.2. Tạo khóa SSH & Khởi tạo nhanh bằng Azure CLI (Tham khảo)
 ```bash
-# Tạo cặp khóa SSH Ed25519 hoặc RSA 4096-bit
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/azure_fedlccf -C "fedlccf-admin"
-```
-*(Lưu ý: Giữ bí mật tệp khóa riêng tư `~/.ssh/azure_fedlccf`, chỉ tải nội dung tệp công khai `~/.ssh/azure_fedlccf.pub` lên Azure).*
 
-### 2.3. Khởi tạo VM nhanh bằng Azure CLI (Tùy chọn)
-Nếu bạn đã cài đặt công cụ `az cli`:
-
-```bash
-# 1. Đăng nhập Azure
 az login
-
-# 2. Tạo Resource Group
 az group create --name rg-fedlccf --location southeastasia
 
-# 3. Tạo Virtual Machine
 az vm create \
   --resource-group rg-fedlccf \
   --name vm-fedlccf-server \
@@ -105,38 +90,12 @@ az vm create \
   --public-ip-sku Standard
 ```
 
-Lưu lại địa chỉ **Public IP** xuất hiện trong kết quả đầu ra (Ví dụ: `20.198.110.45`).
-
 ---
 
 ## 3. Bước 2: Cấu Hình Network Security Group (NSG)
 
-Mặc định, Azure đóng toàn bộ các cổng mạng ngoại trừ cổng 22. Cần cấu hình tường lửa NSG để mở cổng dịch vụ cho hệ thống liên hiệp.
+Mở cổng SSH (`22`) cho IP quản trị và cổng FastAPI (`8000`, hoặc `443` nếu bọc Nginx HTTPS) trên NSG của `vm-fedlccf-server`:
 
-### 3.1. Thiết lập Inbound Security Rules trong Azure Portal
-1. Truy cập vào **Azure Portal** -> Chọn máy ảo `vm-fedlccf-server`.
-2. Trong menu bên trái, mục **Settings**, chọn **Networking** (hoặc **Network settings**).
-3. Nhấp nút **Add inbound security rule** để thêm 2 quy tắc sau:
-
-#### Quy tắc 1: Cổng SSH (Quản trị từ xa)
-- **Source**: `My IP` (Khuyến nghị chỉ cho phép địa chỉ IP hiện tại của bạn) hoặc `Any`.
-- **Source port ranges**: `*`
-- **Destination port ranges**: `22`
-- **Protocol**: `TCP`
-- **Action**: `Allow`
-- **Priority**: `300`
-- **Name**: `Allow-SSH-Port-22`
-
-#### Quy tắc 2: Cổng FastAPI Server (Giao tiếp học liên hiệp)
-- **Source**: `Any` (Hoặc nhập dải địa chỉ IP công cộng của 4 máy trạm client để thắt chặt bảo mật)
-- **Source port ranges**: `*`
-- **Destination port ranges**: `8000`
-- **Protocol**: `TCP`
-- **Action**: `Allow`
-- **Priority**: `310`
-- **Name**: `Allow-FedLCCF-FastAPI-8000`
-
-### 3.2. Mở cổng bằng Azure CLI
 ```bash
 az network nsg rule create \
   --resource-group rg-fedlccf \
@@ -148,71 +107,43 @@ az network nsg rule create \
   --access Allow
 ```
 
+> **Khuyến nghị sản xuất**: Trong phần `Source`, chỉ định danh sách Public IP tĩnh của 4 Client VMs thay vì `Any` để hạn chế bề mặt tấn công.
+
 ---
 
 ## 4. Bước 3: Cài Đặt Môi Trường Máy Chủ (VM Provisioning)
 
-### 4.1. Kết nối vào máy ảo qua SSH
-Từ terminal máy tính của bạn:
-
+### 4.1. Kết nối SSH và cài đặt gói hệ thống
 ```bash
-ssh -i ~/.ssh/azure_fedlccf azureuser@<AZURE_VM_PUBLIC_IP>
-```
-
-### 4.2. Cập nhật hệ điều hành và gói hệ thống
-Sau khi đăng nhập thành công vào Ubuntu VM:
-
-```bash
+ssh -i ~/.ssh/azure_fedlccf azureuser@<AZURE_SERVER_PUBLIC_IP>
 sudo apt update && sudo apt upgrade -y
 sudo apt install -y python3 python3-pip python3-venv git build-essential curl htop
 ```
 
-### 4.3. Tải mã nguồn dự án về máy ảo
-Clone mã nguồn kho lưu trữ của bạn về thư mục người dùng:
-
+### 4.2. Triển khai mã nguồn và môi trường ảo Python
 ```bash
 cd /home/azureuser
-# Thay thế đường dẫn kho lưu trữ thực tế của bạn:
-git clone https://github.com/your-org/FedLCCF.git FedLCCF
+git clone https://github.com/your-org/IS211-FedLCCF.git FedLCCF
 cd FedLCCF
-```
 
-*(Nếu sao chép trực tiếp từ máy cá nhân qua SCP)*:
-```bash
-# Chạy lệnh này từ máy cá nhân của bạn:
-scp -i ~/.ssh/azure_fedlccf -r d:/FedLCCF/fedlccf_prototype azureuser@<AZURE_VM_PUBLIC_IP>:/home/azureuser/FedLCCF/
-```
-
-### 4.4. Tạo môi trường ảo và cài đặt thư viện
-```bash
-cd /home/azureuser/FedLCCF
-
-# Tạo môi trường ảo Python 3
 python3 -m venv .venv
-
-# Kích hoạt môi trường ảo
 source .venv/bin/activate
-
-# Nâng cấp pip và cài đặt phụ thuộc
 pip install --upgrade pip
 pip install -r fedlccf_prototype/requirements.txt
 ```
+
+*(Lưu ý: Central Server VM chỉ cần mã nguồn `fedlccf_prototype/` để chạy aggregation; không cần chứa dữ liệu đánh giá của các client trên Server VM).*
 
 ---
 
 ## 5. Bước 4: Triển Khai Central Server Dưới Dạng Systemd Service
 
-Để máy chủ FastAPI hoạt động bền bỉ, chạy ngầm liên tục 24/7 và **tự động khởi động lại nếu gặp sự cố (Auto-restart on failure)** hoặc khi VM bị reboot, chúng ta thiết lập một `systemd` service chuẩn sản xuất.
-
-### 5.1. Khởi tạo tệp cấu hình Service
-Mở trình soạn thảo `nano` để tạo tệp service:
-
+### 5.1. Tạo tệp service `/etc/systemd/system/fedlccf-server.service`
 ```bash
 sudo nano /etc/systemd/system/fedlccf-server.service
 ```
 
-Dán toàn bộ nội dung cấu hình sau vào tệp:
-
+Nội dung chuẩn khớp cấu hình **Fed-LCCF (optimized)**:
 ```ini
 [Unit]
 Description=Fed-LCCF FastAPI Central Aggregation Server
@@ -228,8 +159,19 @@ Environment="PYTHONUNBUFFERED=1"
 Environment="HOST=0.0.0.0"
 Environment="PORT=8000"
 Environment="EXPECTED_CLIENTS=4"
+Environment="TOTAL_ROUNDS=20"
+Environment="SEED=42"
+Environment="INIT_SCALE=0.01"
 Environment="GAMMA=10.0"
-ExecStart=/home/azureuser/FedLCCF/.venv/bin/python -m fedlccf_prototype.cloud_server.server --host 0.0.0.0 --port 8000 --clients 4 --gamma 10.0
+Environment="GAMMA_DECAY=0.88"
+Environment="BIAS_GAMMA=4.0"
+Environment="LEIDEN_OBJECTIVE=rb"
+Environment="LEIDEN_RESOLUTION=1.5"
+Environment="LEIDEN_ITERATIONS=5"
+Environment="RECLUSTER_INTERVAL=5"
+Environment="SERVER_OPTIMIZER=fedavgm"
+Environment="SERVER_MOMENTUM=0.25"
+ExecStart=/home/azureuser/FedLCCF/.venv/bin/python -m fedlccf_prototype.cloud_server.server --host 0.0.0.0 --port 8000 --clients 4 --seed 42 --init-scale 0.01 --gamma 10.0 --gamma-decay 0.88 --bias-gamma 4.0 --leiden-objective rb --leiden-resolution 1.5 --leiden-iterations 5 --recluster-interval 5 --server-optimizer fedavgm --server-momentum 0.25 --total-rounds 20
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=65536
@@ -240,248 +182,193 @@ StandardError=journal
 WantedBy=multi-user.target
 ```
 
-Nhấn `Ctrl+O` -> `Enter` để lưu, sau đó nhấn `Ctrl+X` để thoát `nano`.
-
-### 5.2. Kích hoạt và khởi động dịch vụ
-Chạy chuỗi lệnh sau để nạp cấu hình mới và kích hoạt dịch vụ:
-
+### 5.2. Kích hoạt và kiểm tra dịch vụ
 ```bash
-# 1. Nạp lại cấu hình systemd daemon
 sudo systemctl daemon-reload
-
-# 2. Thiết lập dịch vụ tự động khởi động cùng hệ điều hành
 sudo systemctl enable fedlccf-server
-
-# 3. Khởi động dịch vụ
 sudo systemctl start fedlccf-server
-
-# 4. Kiểm tra trạng thái dịch vụ (đảm bảo hiển thị active (running) màu xanh)
 sudo systemctl status fedlccf-server
+journalctl -u fedlccf-server -f
 ```
 
-### 5.3. Các lệnh quản trị dịch vụ thường dùng
-- **Xem nhật ký log thời gian thực**:
-  ```bash
-  journalctl -u fedlccf-server -f
-  ```
-- **Khởi động lại dịch vụ** (Ví dụ sau khi cập nhật mã nguồn):
-  ```bash
-  sudo systemctl restart fedlccf-server
-  ```
-- **Tạm dừng dịch vụ**:
-  ```bash
-  sudo systemctl stop fedlccf-server
-  ```
-
-### 5.4. Kiểm tra sức khỏe máy chủ từ xa
-Từ máy tính cá nhân của bạn, mở trình duyệt hoặc chạy `curl`:
-
+Kiểm tra từ máy ngoài:
 ```bash
-curl http://<AZURE_VM_PUBLIC_IP>:8000/health
+curl http://<AZURE_SERVER_PUBLIC_IP>:8000/health
 ```
-
-Nếu trả về kết quả JSON với `"status": "healthy"`, máy chủ trung tâm trên Azure đã sẵn sàng tiếp nhận các client!
 
 ---
 
-## 6. Bước 5: Cấu Hình và Kết Nối Client Từ Xa (Remote Client Agents)
+## 6. Bước 5: Phân Phối Dữ Liệu Cô Lập & Kết Nối 4 Client VMs Từ Xa
 
-Khi máy chủ trung tâm đã chạy trên Azure, 4 client trên các máy tính cục bộ khác nhau sẽ đóng vai trò các thành viên tham gia học liên hiệp.
-
-### 6.1. Chuẩn bị dữ liệu trên máy trạm Client
-Mỗi máy trạm client cần có mã nguồn `fedlccf_prototype` và tập dữ liệu SQLite tương ứng.
-Nếu chưa có, chạy lệnh tiền xử lý trên máy trạm:
+### 6.1. Nguyên tắc phân phối dữ liệu cho từng Client VM
+Tại máy chuẩn bị dữ liệu (trước khi tách sang 4 VM), chạy:
 ```bash
 python fedlccf_prototype/data/preprocess_data.py
 ```
-Lệnh này sẽ tạo ra các tệp `client_1.db` đến `client_4.db` trong thư mục `fedlccf_prototype/data/`.
 
-### 6.2. Lệnh kết nối từng Client Agent
-Mỗi thành viên trong nhóm mở terminal trên máy tính của mình và kích hoạt môi trường ảo `.venv`, sau đó chạy lệnh tương ứng với Client ID được phân công:
+Sau đó sao chép **riêng từng cặp SQLite** sang đúng máy trạm / VM tương ứng qua `scp` (tuyệt đối **không sao chép `test.db`** hay cơ sở dữ liệu của client khác sang Client VM):
+- **Client VM 1**: chỉ nhận `client_1.db` và `client_1_test.db`
+- **Client VM 2**: chỉ nhận `client_2.db` và `client_2_test.db`
+- **Client VM 3**: chỉ nhận `client_3.db` và `client_3_test.db`
+- **Client VM 4**: chỉ nhận `client_4.db` và `client_4_test.db`
 
-#### Client 1 (Máy trạm 1 - Nắm giữ 45% dữ liệu):
+Ví dụ sao chép an toàn sang Client VM 4:
+```bash
+scp -i ~/.ssh/azure_fedlccf \
+  fedlccf_prototype/data/client_4.db \
+  fedlccf_prototype/data/client_4_test.db \
+  azureuser@<CLIENT_4_VM_IP>:/home/azureuser/FedLCCF/fedlccf_prototype/data/
+```
+
+### 6.2. Lệnh khởi chạy từng Client Agent từ xa
+Mỗi Client VM kích hoạt `.venv` và chạy lệnh tương ứng với `--seed` tách biệt (`43, 44, 45, 46`), `--sparse-upload`, và `--telemetry-out`:
+
+#### Client 1 (45% — 36,000 train / 9,000 test):
 ```bash
 python -m fedlccf_prototype.client_ml.client_agent \
   --client-id 1 \
   --db-path fedlccf_prototype/data/client_1.db \
-  --server-url http://<AZURE_VM_PUBLIC_IP>:8000 \
+  --test-db-path fedlccf_prototype/data/client_1_test.db \
+  --telemetry-out fedlccf_prototype/orchestrator/logs/client_1_telemetry.json \
+  --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
   --lr 0.01 \
-  --latent-dim 32
+  --lr-decay 0.89 \
+  --latent-dim 32 \
+  --init-scale 0.01 \
+  --use-biases \
+  --lambda-anchor 0.02 \
+  --fedprox-mu 0.02 \
+  --sparse-upload \
+  --seed 43
 ```
 
-#### Client 2 (Máy trạm 2 - Nắm giữ 30% dữ liệu):
+#### Client 2 (30% — 24,000 train / 6,004 test):
 ```bash
 python -m fedlccf_prototype.client_ml.client_agent \
   --client-id 2 \
   --db-path fedlccf_prototype/data/client_2.db \
-  --server-url http://<AZURE_VM_PUBLIC_IP>:8000 \
+  --test-db-path fedlccf_prototype/data/client_2_test.db \
+  --telemetry-out fedlccf_prototype/orchestrator/logs/client_2_telemetry.json \
+  --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
   --lr 0.01 \
-  --latent-dim 32
+  --lr-decay 0.89 \
+  --latent-dim 32 \
+  --init-scale 0.01 \
+  --use-biases \
+  --lambda-anchor 0.02 \
+  --fedprox-mu 0.02 \
+  --sparse-upload \
+  --seed 44
 ```
 
-#### Client 3 (Máy trạm 3 - Nắm giữ 18% dữ liệu):
+#### Client 3 (18% — 14,400 train / 3,595 test):
 ```bash
 python -m fedlccf_prototype.client_ml.client_agent \
   --client-id 3 \
   --db-path fedlccf_prototype/data/client_3.db \
-  --server-url http://<AZURE_VM_PUBLIC_IP>:8000 \
+  --test-db-path fedlccf_prototype/data/client_3_test.db \
+  --telemetry-out fedlccf_prototype/orchestrator/logs/client_3_telemetry.json \
+  --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
   --lr 0.01 \
-  --latent-dim 32
+  --lr-decay 0.89 \
+  --latent-dim 32 \
+  --init-scale 0.01 \
+  --use-biases \
+  --lambda-anchor 0.02 \
+  --fedprox-mu 0.02 \
+  --sparse-upload \
+  --seed 45
 ```
 
-#### Client 4 (Máy trạm 4 - Nắm giữ 7% dữ liệu, Cold-Start thưa thớt):
+#### Client 4 (7% Cold-Start — 5,600 train / 1,401 test):
 ```bash
 python -m fedlccf_prototype.client_ml.client_agent \
   --client-id 4 \
   --db-path fedlccf_prototype/data/client_4.db \
-  --server-url http://<AZURE_VM_PUBLIC_IP>:8000 \
+  --test-db-path fedlccf_prototype/data/client_4_test.db \
+  --telemetry-out fedlccf_prototype/orchestrator/logs/client_4_telemetry.json \
+  --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
   --epochs-per-round 5 \
   --lr 0.01 \
-  --latent-dim 32
+  --lr-decay 0.89 \
+  --latent-dim 32 \
+  --init-scale 0.01 \
+  --use-biases \
+  --lambda-anchor 0.02 \
+  --fedprox-mu 0.02 \
+  --sparse-upload \
+  --seed 46
 ```
 
-### 6.3. Chạy toàn bộ 4 Clients từ xa bằng Orchestrator (Tùy chọn)
-Nếu một thành viên muốn kiểm thử toàn bộ 4 clients kết nối đồng thời lên máy chủ Azure từ máy cá nhân của mình, sử dụng chế độ `clients-only`:
+*(Tùy chọn Differential Privacy: thêm `--dp-sigma 0.02 --dp-clip-norm 1.0` vào cả 4 Client nếu muốn bật bảo mật vi phân khi gửi $v_i$ và $b_i$ qua Internet).*
 
+### 6.3. Kiểm thử 4 Clients đồng thời từ 1 máy bằng Orchestrator (Chế độ `clients-only`)
 ```bash
 python -m fedlccf_prototype.orchestrator.run_simulation \
   --mode clients-only \
-  --server-url http://<AZURE_VM_PUBLIC_IP>:8000 \
+  --server-url http://<AZURE_SERVER_PUBLIC_IP>:8000 \
   --rounds 20 \
-  --clients 4
+  --clients 4 \
+  --sparse-upload \
+  --clean-logs
 ```
 
-Orchestrator sẽ khởi chạy 4 tiến trình nền cục bộ, liên tục gửi ma trận đặc trưng $V$ lên máy chủ Azure, đồng bộ rào cản và tải ma trận toàn cục về một cách tự động.
+Sau khi hoàn tất, `simulation_metrics.json` và `client_{1..4}_telemetry.json` sẽ ghi nhận đầy đủ độ chính xác và lượng byte truyền qua mạng của từng vòng.
 
 ---
 
 ## 7. Bước 6: Tùy Chọn Triển Khai Bằng Docker Compose Trên Azure VM
 
-Nếu bạn không muốn quản lý môi trường Python trực tiếp qua `systemd`, bạn có thể chạy máy chủ thông qua Docker Compose trên Azure VM.
-
-### 7.1. Cài đặt Docker trên Ubuntu 22.04 LTS
 ```bash
 sudo apt update
 sudo apt install -y docker.io docker-compose-v2
 sudo usermod -aG docker $USER
-```
-*(Đăng xuất SSH và đăng nhập lại để quyền nhóm docker có hiệu lực).*
+# Đăng xuất SSH và đăng nhập lại
 
-### 7.2. Khởi chạy Central Server Container
-Di chuyển vào thư mục dự án và bật container:
-
-```bash
 cd /home/azureuser/FedLCCF/fedlccf_prototype
-
-# Khởi chạy server dạng background daemon
 docker compose up -d server
-
-# Kiểm tra trạng thái hoạt động
 docker compose ps
-```
-
-### 7.3. Xem logs container server
-```bash
 docker compose logs -f server
 ```
 
-Container đã được cấu hình cờ `restart: unless-stopped` trong `docker-compose.yml`, do đó nếu Docker daemon hoặc VM khởi động lại, container máy chủ cũng sẽ tự động phục hồi.
+Container `fedlccf-server` đã được cấu hình sẵn toàn bộ cờ tối ưu (`--leiden-objective rb`, `--leiden-resolution 1.5`, `--recluster-interval 5`, `--server-optimizer fedavgm`, `--bias-gamma 4.0`) và tự động khởi động lại qua `restart: unless-stopped`.
 
 ---
 
 ## 8. Bước 7: Khuyến Nghị Bảo Mật Nâng Cao (UFW & Nginx SSL/TLS)
 
-Để chuyển giao hệ thống sang môi trường sản xuất hoặc nghiệm thu đồ án an toàn, bạn nên kích hoạt các lớp bảo vệ mạng sau:
-
-### 8.1. Cấu hình tường lửa cục bộ UFW (Uncomplicated Firewall)
-Bên cạnh Azure NSG, cấu hình UFW trên chính Ubuntu VM giúp bảo vệ nhiều lớp:
-
+### 8.1. Tường lửa UFW trên Ubuntu VM
 ```bash
-# Đặt chính sách mặc định: chặn toàn bộ kết nối đến, cho phép kết nối đi
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
-
-# Mở cổng SSH 22
 sudo ufw allow 22/tcp
-
-# Mở cổng FastAPI 8000 (hoặc cổng HTTP 80 / HTTPS 443 nếu dùng Nginx)
-sudo ufw allow 8000/tcp
-
-# Kích hoạt UFW
+# Chỉ cho phép IP của 4 Client VMs truy cập cổng 8000:
+sudo ufw allow from <CLIENT_1_IP> to any port 8000 proto tcp
+sudo ufw allow from <CLIENT_2_IP> to any port 8000 proto tcp
+sudo ufw allow from <CLIENT_3_IP> to any port 8000 proto tcp
+sudo ufw allow from <CLIENT_4_IP> to any port 8000 proto tcp
 sudo ufw enable
-
-# Kiểm tra trạng thái
-sudo ufw status verbose
 ```
 
-*(Mẹo bảo mật nâng cao: Chỉ cho phép các IP máy trạm xác định truy cập cổng 8000)*:
+### 8.2. Nginx Reverse Proxy + Let's Encrypt HTTPS
 ```bash
-sudo ufw delete allow 8000/tcp
-sudo ufw allow from <IP_MAY_TRAM_1> to any port 8000 proto tcp
-sudo ufw allow from <IP_MAY_TRAM_2> to any port 8000 proto tcp
+sudo apt install -y nginx certbot python3-certbot-nginx
 ```
-
-### 8.2. Cấu hình Nginx Reverse Proxy & Chứng chỉ HTTPS (Let's Encrypt)
-Thay vì để FastAPI lắng nghe trực tiếp trên Internet, khuyến nghị đưa Nginx lên làm Reverse Proxy để mã hóa đường truyền SSL/TLS và xử lý tải tĩnh:
-
-1. **Cài đặt Nginx và Certbot**:
-   ```bash
-   sudo apt install -y nginx certbot python3-certbot-nginx
-   ```
-
-2. **Tạo cấu hình ảo cho Nginx**:
-   ```bash
-   sudo nano /etc/nginx/sites-available/fedlccf
-   ```
-   Dán cấu hình sau:
-   ```nginx
-   server {
-       listen 80;
-       server_name your-domain.com; # Hoặc sử dụng Public IP nếu không có tên miền
-
-       # Tăng kích thước payload tối đa cho các ma trận đặc trưng lớn
-       client_max_body_size 50M;
-
-       location / {
-           proxy_pass http://127.0.0.1:8000;
-           proxy_set_header Host $host;
-           proxy_set_header X-Real-IP $remote_addr;
-           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-           proxy_set_header X-Forwarded-Proto $scheme;
-           proxy_read_timeout 300s;
-           proxy_connect_timeout 300s;
-       }
-   }
-   ```
-
-3. **Kích hoạt Virtual Host**:
-   ```bash
-   sudo ln -s /etc/nginx/sites-available/fedlccf /etc/nginx/sites-enabled/
-   sudo nginx -t
-   sudo systemctl restart nginx
-   ```
-
-4. **Cấp phát chứng chỉ SSL/TLS miễn phí qua Certbot**:
-   *(Yêu cầu đã trỏ tên miền DNS về Azure VM Public IP)*:
-   ```bash
-   sudo certbot --nginx -d your-domain.com
-   ```
-   Sau khi hoàn tất, mọi giao tiếp của Client sẽ sử dụng URL an toàn: `https://your-domain.com`.
+Cấu hình `/etc/nginx/sites-available/fedlccf` (tăng `client_max_body_size 50M;` để hỗ trợ cả dense lẫn sparse payload, timeout `300s`), kích hoạt virtual host và cấp chứng chỉ `sudo certbot --nginx -d your-domain.com`. Sau đó cập nhật `--server-url https://your-domain.com` ở các Client VM.
 
 ---
 
-## 9. Tổng Kết & Checklist Bàn Giao
+## 9. Tổng Kết & Checklist Sẵn Sàng 4-VM
 
-Trước khi tiến hành buổi đánh giá hoặc thử nghiệm thực tế, hãy rà soát danh sách kiểm tra sau:
-- [x] Azure VM đã mở cổng 22 (SSH) và 8000 (FastAPI) trên Azure NSG.
-- [x] Dịch vụ `fedlccf-server.service` hiển thị trạng thái `active (running)`.
-- [x] Lệnh `curl http://<AZURE_VM_PUBLIC_IP>:8000/health` trả về mã HTTP `200 OK`.
-- [x] Dữ liệu SQLite `client_1.db` đến `client_4.db` đã được chuẩn bị sẵn trên các máy trạm.
-- [x] Các máy trạm Client kết nối thành công và vượt qua rào cản đồng bộ qua 20 rounds liên hiệp.
+- [x] Azure VM Server mở cổng `22` và `8000` (hoặc `443` qua Nginx TLS) trên Azure NSG & UFW.
+- [x] Dịch vụ `fedlccf-server.service` chạy ổn định với đầy đủ cờ tối ưu (`rb`, `res=1.5`, `recluster-interval=5`, `fedavgm`, `gamma=10.0`, `bias-gamma=4.0`).
+- [x] Lệnh `curl http://<AZURE_SERVER_PUBLIC_IP>:8000/health` trả về HTTP `200 OK`.
+- [x] Mỗi Client VM $k$ chỉ chứa `client_{k}.db` và `client_{k}_test.db` (tuyệt đối không có `test.db` chung hay DB của chi nhánh khác).
+- [x] Mỗi Client ghi telemetry ra `client_{k}_telemetry.json` và đạt hội tụ nhất quán (`Global RMSE ~0.9220`, `Client 4 RMSE ~0.9273`) sau 20 vòng.

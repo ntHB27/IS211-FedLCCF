@@ -20,12 +20,39 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    command: >
+      python -m fedlccf_prototype.cloud_server.server
+      --host 0.0.0.0
+      --port 8000
+      --clients 4
+      --seed 42
+      --init-scale 0.01
+      --gamma 10.0
+      --gamma-decay 0.88
+      --bias-gamma 4.0
+      --leiden-objective rb
+      --leiden-resolution 1.5
+      --leiden-iterations 5
+      --recluster-interval 5
+      --server-optimizer fedavgm
+      --server-momentum 0.25
+      --total-rounds 20
     environment:
       - HOST=0.0.0.0
       - PORT=8000
       - EXPECTED_CLIENTS=4
       - TOTAL_ROUNDS=20
+      - SEED=42
+      - INIT_SCALE=0.01
       - GAMMA=10.0
+      - GAMMA_DECAY=0.88
+      - BIAS_GAMMA=4.0
+      - LEIDEN_OBJECTIVE=rb
+      - LEIDEN_RESOLUTION=1.5
+      - LEIDEN_ITERATIONS=5
+      - RECLUSTER_INTERVAL=5
+      - SERVER_OPTIMIZER=fedavgm
+      - SERVER_MOMENTUM=0.25
       - PYTHONUNBUFFERED=1
     volumes:
       - ./data:/app/fedlccf_prototype/data:rw
@@ -40,7 +67,7 @@ services:
       - fedlccf-net
 
   # ----------------------------------------------------------------------------
-  # Federated Client 1 (45% Partition — 36,000 ratings)
+  # Federated Client 1 (45% Partition — 36,000 train / 9,000 test ratings)
   # ----------------------------------------------------------------------------
   client-1:
     image: fedlccf:latest
@@ -53,12 +80,20 @@ services:
       python -m fedlccf_prototype.client_ml.client_agent
       --client_id 1
       --db_path /app/fedlccf_prototype/data/client_1.db
+      --test_db_path /app/fedlccf_prototype/data/client_1_test.db
+      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_1_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
       --lr 0.01
+      --lr_decay 0.89
       --latent_dim 32
-      --seed 42
+      --init_scale 0.01
+      --use_biases
+      --lambda_anchor 0.02
+      --fedprox_mu 0.02
+      --sparse_upload
+      --seed 43
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
@@ -68,7 +103,7 @@ services:
       - fedlccf-net
 
   # ----------------------------------------------------------------------------
-  # Federated Client 2 (30% Partition — 24,000 ratings)
+  # Federated Client 2 (30% Partition — 24,000 train / 6,004 test ratings)
   # ----------------------------------------------------------------------------
   client-2:
     image: fedlccf:latest
@@ -81,12 +116,20 @@ services:
       python -m fedlccf_prototype.client_ml.client_agent
       --client_id 2
       --db_path /app/fedlccf_prototype/data/client_2.db
+      --test_db_path /app/fedlccf_prototype/data/client_2_test.db
+      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_2_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
       --lr 0.01
+      --lr_decay 0.89
       --latent_dim 32
-      --seed 42
+      --init_scale 0.01
+      --use_biases
+      --lambda_anchor 0.02
+      --fedprox_mu 0.02
+      --sparse_upload
+      --seed 44
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
@@ -96,7 +139,7 @@ services:
       - fedlccf-net
 
   # ----------------------------------------------------------------------------
-  # Federated Client 3 (18% Partition — 14,400 ratings)
+  # Federated Client 3 (18% Partition — 14,400 train / 3,595 test ratings)
   # ----------------------------------------------------------------------------
   client-3:
     image: fedlccf:latest
@@ -109,12 +152,20 @@ services:
       python -m fedlccf_prototype.client_ml.client_agent
       --client_id 3
       --db_path /app/fedlccf_prototype/data/client_3.db
+      --test_db_path /app/fedlccf_prototype/data/client_3_test.db
+      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_3_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
       --lr 0.01
+      --lr_decay 0.89
       --latent_dim 32
-      --seed 42
+      --init_scale 0.01
+      --use_biases
+      --lambda_anchor 0.02
+      --fedprox_mu 0.02
+      --sparse_upload
+      --seed 45
     environment:
       - PYTHONUNBUFFERED=1
     volumes:
@@ -124,7 +175,7 @@ services:
       - fedlccf-net
 
   # ----------------------------------------------------------------------------
-  # Federated Client 4 (7% Partition — 5,600 ratings, ~50% cold-start missing)
+  # Federated Client 4 (7% Partition — 5,600 train / 1,401 test, ~51.8% cold-start)
   # ----------------------------------------------------------------------------
   client-4:
     image: fedlccf:latest
@@ -137,12 +188,20 @@ services:
       python -m fedlccf_prototype.client_ml.client_agent
       --client_id 4
       --db_path /app/fedlccf_prototype/data/client_4.db
+      --test_db_path /app/fedlccf_prototype/data/client_4_test.db
+      --telemetry_out /app/fedlccf_prototype/orchestrator/logs/client_4_telemetry.json
       --server_url http://server:8000
       --rounds 20
       --epochs_per_round 5
       --lr 0.01
+      --lr_decay 0.89
       --latent_dim 32
-      --seed 42
+      --init_scale 0.01
+      --use_biases
+      --lambda_anchor 0.02
+      --fedprox_mu 0.02
+      --sparse_upload
+      --seed 46
     environment:
       - PYTHONUNBUFFERED=1
     volumes:

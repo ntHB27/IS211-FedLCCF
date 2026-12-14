@@ -176,9 +176,9 @@ class ClientDataLoader:
         matrix = sp.csr_matrix((r_vals, (u_ids, i_ids)), shape=(num_users, num_items), dtype=np.float32)
         return matrix
 
-    def get_train_samples(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_samples(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
-        Returns (users, items, ratings) as 1D numpy arrays for vectorized SGD shuffling.
+        Returns (users, items, ratings) as 1D numpy arrays from the ratings table.
 
         Returns
         -------
@@ -201,6 +201,30 @@ class ClientDataLoader:
             ratings[idx] = r
 
         return users, items, ratings
+
+    def get_train_samples(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Returns (users, items, ratings) as 1D numpy arrays for vectorized SGD shuffling.
+
+        Returns
+        -------
+        Tuple[np.ndarray, np.ndarray, np.ndarray]
+            user_ids (int32), item_ids (int32), ratings (float32).
+        """
+        return self.get_samples()
+
+    def get_test_samples(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Returns (users, items, ratings) as 1D numpy arrays for local test evaluation
+        on per-client test databases (e.g. client_{k}_test.db) using the identical
+        ratings table schema.
+
+        Returns
+        -------
+        Tuple[np.ndarray, np.ndarray, np.ndarray]
+            user_ids (int32), item_ids (int32), ratings (float32).
+        """
+        return self.get_samples()
 
     def __repr__(self) -> str:
         return f"ClientDataLoader(db_path='{self.db_path}', ratings={self.get_total_ratings()})"

@@ -35,6 +35,8 @@ DEFAULT_LATENT_DIM = 32
 DEFAULT_LEARNING_RATE = 0.01
 DEFAULT_LAMBDA_ANCHOR = 0.02
 DEFAULT_BATCH_SIZE = 32
+DEFAULT_INIT_SCALE = 0.01
+DEFAULT_EPOCHS_PER_ROUND = 5
 
 # Adaptive regularization mapping per client density
 ADAPTIVE_LAMBDA_MAP: Dict[int, float] = {
@@ -91,6 +93,20 @@ class MatrixFactorization:
         Random seed for reproducibility.
     init_scale : float
         Standard deviation for Gaussian initialization N(0, init_scale^2) (default: 0.01).
+    use_biases : bool
+        Enable Biased MF (mu_k + b_u + b_i + u_u^T v_i + B_{u, C(i)}) (default: False).
+    reg_bu : Optional[float]
+        L2 regularization parameter for local user biases b_u.
+    reg_bi : Optional[float]
+        L2 regularization parameter for item biases b_i.
+    global_bias : Optional[float]
+        Initial local rating offset mu_k (if None and use_biases=True, initialized from training mean in fit()).
+    fedprox_mu : float
+        Client-side FedProx proximal regularization strength (default: 0.0).
+    lr_decay : float
+        Per-round exponential learning rate decay factor (default: 1.0).
+    dp_bias_clip_norm : Optional[float]
+        Optional L1/abs clipping bound for item biases b_i under Differential Privacy.
     """
 
     def __init__(
@@ -108,20 +124,34 @@ class MatrixFactorization:
         dp_clip_norm: Optional[float] = None,
         dp_noise_sigma: float = 0.0,
         random_state: Optional[int] = None,
-        init_scale: float = 0.01,
+        init_scale: float = DEFAULT_INIT_SCALE,
+        use_biases: bool = False,
+        reg_bu: Optional[float] = None,
+        reg_bi: Optional[float] = None,
+        global_bias: Optional[float] = None,
+        fedprox_mu: float = 0.0,
+        lr_decay: float = 1.0,
+        dp_bias_clip_norm: Optional[float] = None,
     ) -> None:
         self.num_users = int(num_users)
         self.num_items = int(num_items)
         self.latent_dim = int(latent_dim)
+        self.base_learning_rate = float(learning_rate)
         self.learning_rate = float(learning_rate)
+        self.lr_decay = float(lr_decay)
         self.client_id = client_id
         self.lambda_anchor = float(lambda_anchor)
         self.batch_size = max(1, int(batch_size))
         self.enable_user_community_bias = bool(enable_user_community_bias)
         self.dp_clip_norm = float(dp_clip_norm) if dp_clip_norm is not None and dp_clip_norm > 0 else None
+        self.dp_bias_clip_norm = (
+            float(dp_bias_clip_norm) if dp_bias_clip_norm is not None and dp_bias_clip_norm > 0 else None
+        )
         self.dp_noise_sigma = max(0.0, float(dp_noise_sigma))
         self.random_state = random_state
         self.init_scale = float(init_scale)
+        self.use_biases = bool(use_biases)
+        self.fedprox_mu = max(0.0, float(fedprox_mu))
 
         # Resolve adaptive regularization parameters
         default_reg = 0.02
@@ -130,24 +160,40 @@ class MatrixFactorization:
 
         self.reg_u = float(reg_u) if reg_u is not None else default_reg
         self.reg_v = float(reg_v) if reg_v is not None else default_reg
+        self.reg_bu = float(reg_bu) if reg_bu is not None else default_reg
+        self.reg_bi = float(reg_bi) if reg_bi is not None else default_reg
         self.reg_uc = ADAPTIVE_UC_LAMBDA_MAP.get(client_id, 0.30) if client_id is not None else 0.30
 
         self.rng = np.random.default_rng(random_state)
 
-        # Internal private factor matrices
-        # U is strictly private: never exported, serialized in upload payload, or transmitted.
+        # Internal private factor matrices and biases
+        # U, b_u, mu_k, and B_{u,c} are strictly private: never exported or transmitted.
         self._user_factors: np.ndarray = self.rng.normal(
             loc=0.0,
             scale=self.init_scale,
             size=(self.num_users, self.latent_dim),
         ).astype(np.float32)
 
-        # V is public to the federated aggregation protocol
+        self._global_bias: float = float(global_bias) if global_bias is not None else 0.0
+        self._global_bias_initialized: bool = global_bias is not None
+        self._user_biases: np.ndarray = np.zeros(self.num_users, dtype=np.float32)
+
+        # V and b_i training buffers (mutated by fit, mean-init, and anchoring)
         self._item_factors: np.ndarray = self.rng.normal(
             loc=0.0,
             scale=self.init_scale,
             size=(self.num_items, self.latent_dim),
         ).astype(np.float32)
+        self._item_biases: np.ndarray = np.zeros(self.num_items, dtype=np.float32)
+
+        # Separate inference buffers (never overwritten by anchoring or fit)
+        self._global_item_factors: Optional[np.ndarray] = None
+        self._global_item_biases: Optional[np.ndarray] = None
+
+        # FedProx round-start reference weights
+        self._prox_ref_v: Optional[np.ndarray] = None
+        self._prox_ref_b: Optional[np.ndarray] = None
+        self._current_round: int = 1
 
         # Item interaction counts n_{k, i} and precomputed inverse counts 1 / max(n_{k, i}, 1)
         self._interaction_counts: np.ndarray = np.zeros(self.num_items, dtype=np.uint32)
@@ -156,9 +202,12 @@ class MatrixFactorization:
         # Phase 3 Leiden Community structures & Private User-Community Bias
         self._community_map: Optional[Dict[int, int]] = None
         self._community_centroids: Optional[Dict[int, np.ndarray]] = None
+        self._community_bias_centroids: Optional[Dict[int, float]] = None
         self._use_community_anchoring: bool = False
         self._anchoring_targets: np.ndarray = np.zeros((self.num_items, self.latent_dim), dtype=np.float32)
+        self._bias_anchoring_targets: np.ndarray = np.zeros(self.num_items, dtype=np.float32)
         self._has_anchor: np.ndarray = np.zeros(self.num_items, dtype=bool)
+        self._has_bias_anchor: np.ndarray = np.zeros(self.num_items, dtype=bool)
         self._item_comm_idx: np.ndarray = np.full(self.num_items, -1, dtype=np.int32)
         self._num_communities: int = 0
         # Strictly private user-community affinity matrix B_{u, c} in R^{num_users x num_communities}
@@ -189,9 +238,18 @@ class MatrixFactorization:
         return self._latest_loss
 
     @property
+    def global_bias(self) -> float:
+        """Return the strictly local client rating offset mu_k."""
+        return float(self._global_bias)
+
+    @property
     def loss_history(self) -> List[float]:
         """Return the recorded history of training epoch losses."""
         return list(self._loss_history)
+
+    def set_round(self, round_num: int) -> None:
+        """Set the current federated round index (1-based) for LR decay scheduling."""
+        self._current_round = max(1, int(round_num))
 
     def get_user_factors_for_testing(self) -> np.ndarray:
         """
@@ -202,6 +260,14 @@ class MatrixFactorization:
         or export methods.
         """
         return self._user_factors.copy()
+
+    def get_user_biases_for_testing(self) -> np.ndarray:
+        """
+        Return a copy of the strictly private user biases vector b_u.
+
+        NOTE: Strictly local for white-box evaluation on client test splits; never transmitted.
+        """
+        return self._user_biases.copy()
 
     def get_user_community_bias_for_testing(self) -> Optional[Tuple[np.ndarray, np.ndarray]]:
         """
@@ -214,17 +280,87 @@ class MatrixFactorization:
         return self._user_community_bias.copy(), self._item_comm_idx.copy()
 
     def get_item_factors(self) -> np.ndarray:
-        """Return a copy of the item factor matrix V."""
+        """Return a copy of the training item factor matrix V."""
         return self._item_factors.copy()
 
     def set_item_factors(self, item_factors: np.ndarray) -> None:
-        """Update the local item factor matrix V with global aggregated factors."""
+        """Update the local training item factor matrix V and refresh FedProx V reference."""
         factors = np.asarray(item_factors, dtype=np.float32)
         if factors.shape != (self.num_items, self.latent_dim):
             raise ValueError(
                 f"Invalid item factors shape {factors.shape}; expected ({self.num_items}, {self.latent_dim})"
             )
         self._item_factors = factors.copy()
+        self._prox_ref_v = self._item_factors.copy()
+
+    def get_item_biases(self) -> np.ndarray:
+        """Return a copy of the training item bias vector b_i."""
+        return self._item_biases.copy()
+
+    def set_item_biases(self, item_biases: np.ndarray) -> None:
+        """Update the local training item bias vector b_i and refresh FedProx bias reference."""
+        biases = np.asarray(item_biases, dtype=np.float32)
+        if biases.shape != (self.num_items,):
+            raise ValueError(f"Invalid item biases shape {biases.shape}; expected ({self.num_items},)")
+        self._item_biases = biases.copy()
+        self._prox_ref_b = self._item_biases.copy()
+
+    def set_global_factors(
+        self,
+        item_factors: np.ndarray,
+        item_biases: Optional[np.ndarray] = None,
+    ) -> None:
+        """
+        Update the separate inference state (_global_item_factors and optional _global_item_biases).
+        This state is never mutated by fit(), initialize_unobserved_items_mean(), or
+        anchor_unobserved_items_to_centroids().
+        """
+        factors = np.asarray(item_factors, dtype=np.float32)
+        if factors.shape != (self.num_items, self.latent_dim):
+            raise ValueError(
+                f"Invalid global item factors shape {factors.shape}; expected ({self.num_items}, {self.latent_dim})"
+            )
+        self._global_item_factors = factors.copy()
+        if item_biases is not None:
+            biases = np.asarray(item_biases, dtype=np.float32)
+            if biases.shape != (self.num_items,):
+                raise ValueError(
+                    f"Invalid global item biases shape {biases.shape}; expected ({self.num_items},)"
+                )
+            self._global_item_biases = biases.copy()
+
+    def get_global_item_factors(self) -> np.ndarray:
+        """Return a copy of the inference item factor matrix (falls back to training factors if unset)."""
+        if self._global_item_factors is not None:
+            return self._global_item_factors.copy()
+        return self._item_factors.copy()
+
+    def get_global_item_biases(self) -> np.ndarray:
+        """Return a copy of the inference item bias vector (falls back to training biases if unset)."""
+        if self._global_item_biases is not None:
+            return self._global_item_biases.copy()
+        return self._item_biases.copy()
+
+    def set_proximal_reference(
+        self,
+        v_ref: Optional[np.ndarray],
+        b_ref: Optional[np.ndarray] = None,
+    ) -> None:
+        """Explicitly set FedProx proximal reference weights for the upcoming local training round."""
+        if v_ref is not None:
+            v_arr = np.asarray(v_ref, dtype=np.float32)
+            if v_arr.shape != (self.num_items, self.latent_dim):
+                raise ValueError(
+                    f"Invalid proximal V reference shape {v_arr.shape}; expected ({self.num_items}, {self.latent_dim})"
+                )
+            self._prox_ref_v = v_arr.copy()
+        if b_ref is not None:
+            b_arr = np.asarray(b_ref, dtype=np.float32)
+            if b_arr.shape != (self.num_items,):
+                raise ValueError(
+                    f"Invalid proximal bias reference shape {b_arr.shape}; expected ({self.num_items},)"
+                )
+            self._prox_ref_b = b_arr.copy()
 
     def set_interaction_counts(self, counts: np.ndarray) -> None:
         """Set item interaction count vector n_k and update inverse-count weights."""
@@ -272,6 +408,14 @@ class MatrixFactorization:
         if len(miss) > 0:
             self._item_factors[miss] = mean_vec.copy()
 
+        if self.use_biases:
+            if len(obs) == 0:
+                mean_bias = float(np.mean(self._item_biases))
+            else:
+                mean_bias = float(np.mean(self._item_biases[obs]))
+            if len(miss) > 0:
+                self._item_biases[miss] = np.float32(mean_bias)
+
         return mean_vec
 
     # --------------------------------------------------------------------------
@@ -283,45 +427,81 @@ class MatrixFactorization:
         community_map: Dict[Union[int, str], int],
         centroids: Dict[Union[int, str], Union[np.ndarray, List[float]]],
         activate_anchoring: bool = True,
+        bias_centroids: Optional[Dict[Union[int, str], float]] = None,
     ) -> None:
         """
         Register Leiden community partition and centroids for Phase 3 anchoring
-        and initialize/preserve private on-device user-community affinities.
+        and initialize/remap private on-device user-community affinities B_{u, c}.
         """
-        self._community_map = {int(k): int(v) for k, v in community_map.items()}
-        self._community_centroids = {
+        new_comm_map = {int(k): int(v) for k, v in community_map.items()}
+        new_centroids = {
             int(k): np.asarray(v, dtype=np.float32) for k, v in centroids.items()
         }
-        self._use_community_anchoring = activate_anchoring
+        new_bias_centroids = (
+            {int(k): float(v) for k, v in bias_centroids.items()}
+            if bias_centroids is not None
+            else None
+        )
 
         # Build contiguous community index mapping (0 .. M-1) for fast array lookup
-        sorted_comms = sorted(self._community_centroids.keys())
+        sorted_comms = sorted(new_centroids.keys())
         comm_to_dense = {c: idx for idx, c in enumerate(sorted_comms)}
-        num_comms = len(sorted_comms)
+        new_num_comms = len(sorted_comms)
 
-        self._anchoring_targets.fill(0.0)
-        self._has_anchor.fill(False)
-        self._item_comm_idx.fill(-1)
+        new_anchoring_targets = np.zeros((self.num_items, self.latent_dim), dtype=np.float32)
+        new_bias_anchoring_targets = np.zeros(self.num_items, dtype=np.float32)
+        new_has_anchor = np.zeros(self.num_items, dtype=bool)
+        new_has_bias_anchor = np.zeros(self.num_items, dtype=bool)
+        new_item_comm_idx = np.full(self.num_items, -1, dtype=np.int32)
 
         for i in range(self.num_items):
-            if i in self._community_map:
-                c = self._community_map[i]
-                if c in self._community_centroids:
-                    self._anchoring_targets[i] = self._community_centroids[c]
-                    self._has_anchor[i] = True
-                    self._item_comm_idx[i] = comm_to_dense[c]
+            if i in new_comm_map:
+                c = new_comm_map[i]
+                if c in new_centroids:
+                    new_anchoring_targets[i] = new_centroids[c]
+                    new_has_anchor[i] = True
+                    new_item_comm_idx[i] = comm_to_dense[c]
+                if new_bias_centroids is not None and c in new_bias_centroids:
+                    new_bias_anchoring_targets[i] = np.float32(new_bias_centroids[c])
+                    new_has_bias_anchor[i] = True
 
-        if self.enable_user_community_bias and num_comms > 0:
-            if self._user_community_bias is None or self._num_communities != num_comms:
-                self._user_community_bias = np.zeros((self.num_users, num_comms), dtype=np.float32)
-            self._num_communities = num_comms
+        # Preserve/remap B_{u, c} based on community_map equality (never centroids equality)
+        if self.enable_user_community_bias and new_num_comms > 0:
+            if self._user_community_bias is None:
+                self._user_community_bias = np.zeros((self.num_users, new_num_comms), dtype=np.float32)
+            elif new_comm_map != self._community_map:
+                old_b = self._user_community_bias
+                old_idx = self._item_comm_idx
+                new_b = np.zeros((self.num_users, new_num_comms), dtype=np.float32)
+                for c_new in range(new_num_comms):
+                    overlap_mask = (new_item_comm_idx == c_new) & (old_idx >= 0)
+                    total = int(np.sum(overlap_mask))
+                    if total > 0:
+                        old_cols = old_idx[overlap_mask]
+                        counts = np.bincount(old_cols, minlength=old_b.shape[1]).astype(np.float32)
+                        weights = counts / float(total)
+                        new_b[:, c_new] = old_b @ weights
+                self._user_community_bias = new_b
+            self._num_communities = new_num_comms
+        elif new_num_comms == 0:
+            self._num_communities = 0
+
+        self._community_map = new_comm_map
+        self._community_centroids = new_centroids
+        self._community_bias_centroids = new_bias_centroids
+        self._use_community_anchoring = activate_anchoring
+        self._anchoring_targets = new_anchoring_targets
+        self._bias_anchoring_targets = new_bias_anchoring_targets
+        self._has_anchor = new_has_anchor
+        self._has_bias_anchor = new_has_bias_anchor
+        self._item_comm_idx = new_item_comm_idx
 
     def anchor_unobserved_items_to_centroids(
         self,
         missing_indices: Optional[Iterable[int]] = None,
         interaction_counts: Optional[np.ndarray] = None,
     ) -> int:
-        """Anchor unobserved items (n_{k,i} == 0) to their Leiden community centroid mu_{C(i)}."""
+        """Anchor unobserved training items (n_{k,i} == 0) to their Leiden community centroid mu_{C(i)}."""
         if interaction_counts is not None:
             self.set_interaction_counts(interaction_counts)
 
@@ -330,10 +510,15 @@ class MatrixFactorization:
         else:
             miss = np.where(self._interaction_counts == 0)[0]
 
-        valid_miss = miss[(miss >= 0) & (miss < self.num_items)]
-        valid_miss = valid_miss[self._has_anchor[valid_miss]]
+        valid_range = miss[(miss >= 0) & (miss < self.num_items)]
+        valid_miss = valid_range[self._has_anchor[valid_range]]
         if len(valid_miss) > 0:
             self._item_factors[valid_miss] = self._anchoring_targets[valid_miss]
+
+        if self.use_biases:
+            valid_bias_miss = valid_range[self._has_bias_anchor[valid_range]]
+            if len(valid_bias_miss) > 0:
+                self._item_biases[valid_bias_miss] = self._bias_anchoring_targets[valid_bias_miss]
 
         return int(len(valid_miss))
 
@@ -349,14 +534,17 @@ class MatrixFactorization:
         epochs: int = 5,
         shuffle: bool = True,
         interaction_counts: Optional[np.ndarray] = None,
+        round_num: Optional[int] = None,
     ) -> List[float]:
         """
         Train local Matrix Factorization on observed client ratings using vectorized mini-batch SGD.
 
         Updates:
-            e_{ui} = r_{ui} - (u_u * v_i^T + B_{u, C(i)})
+            e_{ui} = r_{ui} - ([mu_k + b_u + b_i +] u_u * v_i^T [+ B_{u, C(i)}])
             u_u <- u_u + eta * (e_{ui} * v_i - lambda_U * u_u)
-            v_i <- v_i + eta * (e_{ui} * u_u - lambda_V * v_i - (lambda_anchor / n_{k,i}) * (v_i - mu_{C(i)}))
+            v_i <- v_i + eta * (e_{ui} * u_u - lambda_V * v_i - (lambda_anchor / n_{k,i}) * (v_i - mu_{C(i)}^V) - mu_prox * (v_i - v_{i,ref}))
+            b_u <- b_u + eta * (e_{ui} - lambda_bu * b_u)              [when use_biases=True, strictly local]
+            b_i <- b_i + eta * (e_{ui} - lambda_bi * b_i - (lambda_anchor / n_{k,i}) * (b_i - mu_{C(i)}^b) - mu_prox * (b_i - b_{i,ref}))
             B_{u, c} <- B_{u, c} + eta_uc * (e_{ui} - lambda_uc * B_{u, c})  [Phase 3, strictly local]
         """
         u_arr = np.asarray(users, dtype=np.int32)
@@ -369,6 +557,13 @@ class MatrixFactorization:
 
         self._num_samples = n_samples
 
+        if round_num is not None:
+            self._current_round = max(1, int(round_num))
+
+        if self.use_biases and not self._global_bias_initialized:
+            self._global_bias = float(np.mean(r_arr))
+            self._global_bias_initialized = True
+
         if interaction_counts is not None:
             self.set_interaction_counts(interaction_counts)
         elif self._interaction_counts.sum() == 0:
@@ -376,19 +571,39 @@ class MatrixFactorization:
             np.add.at(counts, i_arr, 1)
             self.set_interaction_counts(counts)
 
+        # FedProx null-reference guard (snapshot current training weights if fit() is called directly)
+        if self.fedprox_mu > 0.0:
+            if self._prox_ref_v is None:
+                self._prox_ref_v = self._item_factors.copy()
+            if self.use_biases and self._prox_ref_b is None:
+                self._prox_ref_b = self._item_biases.copy()
+
         U = self._user_factors
         V = self._item_factors
-        lr = np.float32(self.learning_rate)
+        use_biases = self.use_biases
+        b_u = self._user_biases
+        b_i = self._item_biases
+        mu_k = np.float32(self._global_bias)
+        reg_bu = np.float32(self.reg_bu)
+        reg_bi = np.float32(self.reg_bi)
+
+        eff_lr = self.base_learning_rate * (self.lr_decay ** max(0, self._current_round - 1))
+        lr = np.float32(eff_lr)
         reg_u = np.float32(self.reg_u)
         reg_v = np.float32(self.reg_v)
         l_anchor = np.float32(self.lambda_anchor)
         use_anchor = self._use_community_anchoring
         has_anchor = self._has_anchor
         anchoring_targets = self._anchoring_targets
+        has_bias_anchor = self._has_bias_anchor
+        bias_anchoring_targets = self._bias_anchoring_targets
         inv_counts = self._inv_counts
+        prox_mu = np.float32(self.fedprox_mu)
+        prox_ref_v = self._prox_ref_v
+        prox_ref_b = self._prox_ref_b
         item_comm_idx = self._item_comm_idx
         u_comm = self._user_community_bias if (use_anchor and self.enable_user_community_bias) else None
-        lr_uc = np.float32(self.learning_rate * 1.2)
+        lr_uc = np.float32(eff_lr * 1.2)
         reg_uc = np.float32(self.reg_uc)
         bsize = self.batch_size
 
@@ -415,6 +630,14 @@ class MatrixFactorization:
                 v_vecs = V[ib]
                 preds = np.sum(u_vecs * v_vecs, axis=1)
 
+                if use_biases:
+                    bu_vals = b_u[ub]
+                    bi_vals = b_i[ib]
+                    preds = preds + mu_k + bu_vals + bi_vals
+                else:
+                    bu_vals = None
+                    bi_vals = None
+
                 if u_comm is not None:
                     cb = item_comm_idx[ib]
                     valid_c = cb >= 0
@@ -436,6 +659,13 @@ class MatrixFactorization:
                 grad_u = err[:, None] * v_vecs - reg_u * u_vecs
                 grad_v = err[:, None] * u_vecs - reg_v * v_vecs
 
+                if use_biases:
+                    grad_bu = err - reg_bu * bu_vals
+                    grad_bi = err - reg_bi * bi_vals
+                else:
+                    grad_bu = None
+                    grad_bi = None
+
                 if use_anchor and l_anchor > 0.0:
                     anchor_m = has_anchor[ib]
                     if np.all(anchor_m):
@@ -446,8 +676,27 @@ class MatrixFactorization:
                         w_anchor = (l_anchor * inv_counts[ib_a])[:, None]
                         grad_v[anchor_m] -= w_anchor * (v_vecs[anchor_m] - anchoring_targets[ib_a])
 
+                    if use_biases and grad_bi is not None:
+                        b_anchor_m = has_bias_anchor[ib]
+                        if np.all(b_anchor_m):
+                            w_anchor_b = l_anchor * inv_counts[ib]
+                            grad_bi = grad_bi - w_anchor_b * (bi_vals - bias_anchoring_targets[ib])
+                        elif np.any(b_anchor_m):
+                            ib_ba = ib[b_anchor_m]
+                            w_anchor_b = l_anchor * inv_counts[ib_ba]
+                            grad_bi[b_anchor_m] -= w_anchor_b * (bi_vals[b_anchor_m] - bias_anchoring_targets[ib_ba])
+
+                if prox_mu > 0.0 and prox_ref_v is not None:
+                    grad_v = grad_v - prox_mu * (v_vecs - prox_ref_v[ib])
+                    if use_biases and grad_bi is not None and prox_ref_b is not None:
+                        grad_bi = grad_bi - prox_mu * (bi_vals - prox_ref_b[ib])
+
                 np.add.at(U, ub, lr * grad_u)
                 np.add.at(V, ib, lr * grad_v)
+
+                if use_biases and grad_bu is not None and grad_bi is not None:
+                    np.add.at(b_u, ub, lr * grad_bu)
+                    np.add.at(b_i, ib, lr * grad_bi)
 
                 if u_comm is not None and uc_vals is not None:
                     if np.all(valid_c):
@@ -462,7 +711,7 @@ class MatrixFactorization:
             if use_anchor:
                 self.anchor_unobserved_items_to_centroids()
 
-            # Post-epoch MSE loss computation (vectorized)
+            # Post-epoch MSE loss computation (vectorized, uses training state)
             epoch_preds = self._raw_predict_batch(u_arr, i_arr)
             epoch_loss = float(np.mean((r_arr - epoch_preds) ** 2))
             epoch_losses.append(epoch_loss)
@@ -476,15 +725,46 @@ class MatrixFactorization:
     # Prediction & Evaluation
     # --------------------------------------------------------------------------
 
+    def _resolve_item_matrices(
+        self,
+        external_item_factors: Optional[np.ndarray] = None,
+        external_item_biases: Optional[np.ndarray] = None,
+        use_global: bool = False,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Resolve active item factors V and biases b_i for prediction."""
+        if external_item_factors is not None:
+            v_mat = external_item_factors
+        elif use_global and self._global_item_factors is not None:
+            v_mat = self._global_item_factors
+        else:
+            v_mat = self._item_factors
+
+        if external_item_biases is not None:
+            b_mat = external_item_biases
+        elif use_global and self._global_item_biases is not None:
+            b_mat = self._global_item_biases
+        else:
+            b_mat = self._item_biases
+
+        return v_mat, b_mat
+
     def _raw_predict_batch(
         self,
         u_arr: np.ndarray,
         i_arr: np.ndarray,
         external_item_factors: Optional[np.ndarray] = None,
+        external_item_biases: Optional[np.ndarray] = None,
+        use_global: bool = False,
     ) -> np.ndarray:
-        """Compute unclipped predictions including private Phase 3 user-community affinities."""
-        V_mat = external_item_factors if external_item_factors is not None else self._item_factors
+        """Compute unclipped predictions including biases and private Phase 3 user-community affinities."""
+        V_mat, B_mat = self._resolve_item_matrices(
+            external_item_factors=external_item_factors,
+            external_item_biases=external_item_biases,
+            use_global=use_global,
+        )
         preds = np.sum(self._user_factors[u_arr] * V_mat[i_arr], axis=1)
+        if self.use_biases:
+            preds = preds + np.float32(self._global_bias) + self._user_biases[u_arr] + B_mat[i_arr]
         if self._use_community_anchoring and self._user_community_bias is not None:
             cb = self._item_comm_idx[i_arr]
             valid_c = cb >= 0
@@ -499,9 +779,13 @@ class MatrixFactorization:
         user_id: int,
         item_id: int,
         clip_range: Optional[Tuple[float, float]] = (1.0, 5.0),
+        use_global: bool = False,
     ) -> float:
         """Predict rating for a single user-item pair."""
-        dot = float(np.dot(self._user_factors[user_id], self._item_factors[item_id]))
+        V_mat, B_mat = self._resolve_item_matrices(use_global=use_global)
+        dot = float(np.dot(self._user_factors[user_id], V_mat[item_id]))
+        if self.use_biases:
+            dot += float(self._global_bias) + float(self._user_biases[user_id]) + float(B_mat[item_id])
         if self._use_community_anchoring and self._user_community_bias is not None:
             c_idx = int(self._item_comm_idx[item_id])
             if c_idx >= 0:
@@ -516,11 +800,31 @@ class MatrixFactorization:
         items: np.ndarray,
         clip_range: Optional[Tuple[float, float]] = (1.0, 5.0),
         external_item_factors: Optional[np.ndarray] = None,
+        external_item_biases: Optional[np.ndarray] = None,
+        use_global: bool = False,
+        fallback_mean: Optional[float] = None,
     ) -> np.ndarray:
         """Vectorized prediction for arrays of user and item indices."""
         u_arr = np.asarray(users, dtype=np.int32)
         i_arr = np.asarray(items, dtype=np.int32)
-        preds = self._raw_predict_batch(u_arr, i_arr, external_item_factors=external_item_factors)
+        V_mat, _ = self._resolve_item_matrices(
+            external_item_factors=external_item_factors,
+            external_item_biases=external_item_biases,
+            use_global=use_global,
+        )
+        preds = self._raw_predict_batch(
+            u_arr,
+            i_arr,
+            external_item_factors=external_item_factors,
+            external_item_biases=external_item_biases,
+            use_global=use_global,
+        )
+        if fallback_mean is not None and len(i_arr) > 0:
+            item_norms = np.linalg.norm(V_mat[i_arr], axis=1)
+            uninit_mask = item_norms < 1e-5
+            if np.any(uninit_mask):
+                preds = preds.copy()
+                preds[uninit_mask] = np.float32(fallback_mean)
         if clip_range is not None:
             np.clip(preds, clip_range[0], clip_range[1], out=preds)
         return preds
@@ -531,9 +835,17 @@ class MatrixFactorization:
         items: np.ndarray,
         ratings: np.ndarray,
         clip_range: Optional[Tuple[float, float]] = (1.0, 5.0),
+        use_global: bool = False,
+        fallback_mean: Optional[float] = None,
     ) -> float:
         """Calculate Root Mean Squared Error (RMSE)."""
-        preds = self.predict_batch(users, items, clip_range=clip_range)
+        preds = self.predict_batch(
+            users,
+            items,
+            clip_range=clip_range,
+            use_global=use_global,
+            fallback_mean=fallback_mean,
+        )
         r_arr = np.asarray(ratings, dtype=np.float32)
         return float(np.sqrt(np.mean((r_arr - preds) ** 2)))
 
@@ -543,9 +855,17 @@ class MatrixFactorization:
         items: np.ndarray,
         ratings: np.ndarray,
         clip_range: Optional[Tuple[float, float]] = (1.0, 5.0),
+        use_global: bool = False,
+        fallback_mean: Optional[float] = None,
     ) -> float:
         """Calculate Mean Absolute Error (MAE)."""
-        preds = self.predict_batch(users, items, clip_range=clip_range)
+        preds = self.predict_batch(
+            users,
+            items,
+            clip_range=clip_range,
+            use_global=use_global,
+            fallback_mean=fallback_mean,
+        )
         r_arr = np.asarray(ratings, dtype=np.float32)
         return float(np.mean(np.abs(r_arr - preds)))
 
@@ -594,13 +914,41 @@ class MatrixFactorization:
 
         return v_export
 
+    def _export_sanitized_item_biases(self) -> np.ndarray:
+        """
+        Return a defensive copy of item biases b_i with optional magnitude clipping
+        and calibrated Gaussian Differential Privacy noise applied to observed items.
+        """
+        b_export = self._item_biases.copy()
+        clip_bound = self.dp_bias_clip_norm if self.dp_bias_clip_norm is not None else self.dp_clip_norm
+        if clip_bound is not None:
+            b_export = np.clip(b_export, -clip_bound, clip_bound).astype(np.float32)
+
+        if self.dp_noise_sigma > 0.0:
+            obs_mask = self._interaction_counts > 0
+            if np.any(obs_mask):
+                noise = self.rng.normal(
+                    loc=0.0,
+                    scale=self.dp_noise_sigma,
+                    size=int(np.sum(obs_mask)),
+                ).astype(np.float32)
+                b_export[obs_mask] += noise
+            else:
+                b_export += self.rng.normal(
+                    loc=0.0,
+                    scale=self.dp_noise_sigma,
+                    size=b_export.shape,
+                ).astype(np.float32)
+
+        return b_export
+
     def get_upload_payload(self) -> Tuple[np.ndarray, np.ndarray, int, float]:
         """
         Extract the privacy-preserving client upload payload.
 
         PRIVACY GUARANTEE:
-        Private user factors U and user-community affinities B_{u, c} are strictly
-        excluded from this payload.
+        Private user factors U, user biases b_u, local offset mu_k, and user-community
+        affinities B_{u, c} are strictly excluded from this payload.
         """
         return (
             self._export_sanitized_item_factors(),
@@ -615,6 +963,7 @@ class MatrixFactorization:
         client_id: Optional[int] = None,
         sparse: bool = False,
         include_legacy_aliases: bool = False,
+        include_biases: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Construct the serialized JSON payload for HTTP POST /api/v1/fl/upload_factors.
@@ -630,9 +979,13 @@ class MatrixFactorization:
             network bandwidth on sparse/cold-start clients (default: False).
         include_legacy_aliases : bool
             If True, duplicates 'factors' and 'counts' keys (default: False to halve JSON size).
+        include_biases : Optional[bool]
+            Whether to include item biases in the payload (defaults to self.use_biases).
         """
         cid = client_id if client_id is not None else (self.client_id if self.client_id is not None else 1)
         v_export = self._export_sanitized_item_factors()
+        send_biases = self.use_biases if include_biases is None else bool(include_biases)
+        b_export = self._export_sanitized_item_biases() if send_biases else None
 
         if sparse:
             obs_idx = np.where(self._interaction_counts > 0)[0]
@@ -647,6 +1000,8 @@ class MatrixFactorization:
                 "num_samples": int(self._num_samples),
                 "local_loss": float(self._latest_loss),
             }
+            if b_export is not None:
+                payload["sparse_item_biases"] = [float(x) for x in b_export[obs_idx].tolist()]
         else:
             v_list = v_export.tolist()
             n_list = [int(c) for c in self._interaction_counts.tolist()]
@@ -658,6 +1013,8 @@ class MatrixFactorization:
                 "num_samples": int(self._num_samples),
                 "local_loss": float(self._latest_loss),
             }
+            if b_export is not None:
+                payload["item_biases"] = [float(x) for x in b_export.tolist()]
             if include_legacy_aliases:
                 payload["factors"] = v_list
                 payload["counts"] = n_list
@@ -667,8 +1024,18 @@ class MatrixFactorization:
             "user_factors",
             "_user_factors",
             "U",
+            "u",
+            "user",
+            "users",
+            "user_matrix",
+            "user_biases",
+            "_user_biases",
+            "b_u",
+            "global_bias",
+            "mu",
             "user_community_bias",
             "_user_community_bias",
+            "B_uc",
         ):
             assert forbidden_key not in payload
 

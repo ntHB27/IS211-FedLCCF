@@ -182,6 +182,9 @@ class Evaluator:
         fallback_mode: str = "item_or_mean",
         user_community_bias: Optional[np.ndarray] = None,
         item_comm_idx: Optional[np.ndarray] = None,
+        global_bias: float = 0.0,
+        user_biases: Optional[np.ndarray] = None,
+        item_biases: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """
         Generate predictions for client_id's partition of test ratings.
@@ -193,7 +196,14 @@ class Evaluator:
         u_sub = self.test_users[indices]
         i_sub = self.test_items[indices]
 
-        raw_preds = np.sum(user_factors[u_sub] * item_factors[i_sub], axis=1)
+        raw_preds = np.sum(user_factors[u_sub] * item_factors[i_sub], axis=1).astype(np.float32)
+
+        if global_bias != 0.0:
+            raw_preds = raw_preds + np.float32(global_bias)
+        if user_biases is not None:
+            raw_preds = raw_preds + np.asarray(user_biases, dtype=np.float32)[u_sub]
+        if item_biases is not None:
+            raw_preds = raw_preds + np.asarray(item_biases, dtype=np.float32)[i_sub]
 
         if user_community_bias is not None and item_comm_idx is not None:
             cb = item_comm_idx[i_sub]
@@ -208,16 +218,16 @@ class Evaluator:
             fallback_val = self.client_mean_ratings.get(client_id, self.global_train_mean)
             if len(local_obs) > 0:
                 unobs_mask = ~np.isin(i_sub, list(local_obs))
-                raw_preds[unobs_mask] = fallback_val
+                raw_preds[unobs_mask] = np.float32(fallback_val)
             else:
-                raw_preds.fill(fallback_val)
+                raw_preds.fill(np.float32(fallback_val))
 
         elif fallback_mode == "item_or_mean":
             item_norms = np.linalg.norm(item_factors[i_sub], axis=1)
             uninit_mask = item_norms < 1e-5
             if np.any(uninit_mask):
                 fallback_val = self.client_mean_ratings.get(client_id, self.global_train_mean)
-                raw_preds[uninit_mask] = fallback_val
+                raw_preds[uninit_mask] = np.float32(fallback_val)
 
         if self.clip_range is not None:
             np.clip(raw_preds, self.clip_range[0], self.clip_range[1], out=raw_preds)
@@ -234,6 +244,9 @@ class Evaluator:
         user_factors: np.ndarray,
         item_factors: np.ndarray,
         fallback_mode: str = "item_or_mean",
+        global_bias: float = 0.0,
+        user_biases: Optional[np.ndarray] = None,
+        item_biases: Optional[np.ndarray] = None,
     ) -> Dict[str, float]:
         """Evaluate RMSE and MAE on client_id's test partition."""
         indices = self.client_test_indices.get(client_id, np.array([], dtype=np.int64))
@@ -246,16 +259,64 @@ class Evaluator:
             user_factors=user_factors,
             item_factors=item_factors,
             fallback_mode=fallback_mode,
+            global_bias=global_bias,
+            user_biases=user_biases,
+            item_biases=item_biases,
         )
 
         rmse, mae = self.compute_metrics(y_true, y_pred)
         return {"rmse": rmse, "mae": mae, "count": len(y_true)}
+
+    def evaluate_predictions(self, all_preds: np.ndarray) -> Dict[str, float]:
+        """
+        Evaluate a precomputed vector of predictions aligned with self.test_ratings
+        across Global, Client 1..4, Cold-Start, and Rare-Item subsets.
+        """
+        preds = np.asarray(all_preds, dtype=np.float32).copy()
+        if preds.shape != (self.num_test_samples,):
+            raise ValueError(
+                f"Invalid predictions shape {preds.shape}; expected ({self.num_test_samples},)"
+            )
+        if self.clip_range is not None:
+            np.clip(preds, self.clip_range[0], self.clip_range[1], out=preds)
+
+        results: Dict[str, float] = {}
+        for cid in range(1, 5):
+            indices_k = self.client_test_indices.get(cid, np.array([], dtype=np.int64))
+            if len(indices_k) == 0:
+                continue
+            rmse_k, mae_k = self.compute_metrics(self.test_ratings[indices_k], preds[indices_k])
+            results[f"client_{cid}_rmse"] = rmse_k
+            results[f"client_{cid}_mae"] = mae_k
+
+        g_rmse, g_mae = self.compute_metrics(self.test_ratings, preds)
+        results["global_rmse"] = g_rmse
+        results["global_mae"] = g_mae
+
+        if np.any(self.cold_start_test_mask):
+            cs_rmse, cs_mae = self.compute_metrics(
+                self.test_ratings[self.cold_start_test_mask],
+                preds[self.cold_start_test_mask],
+            )
+            results["cold_item_rmse"] = cs_rmse
+            results["cold_item_mae"] = cs_mae
+
+        if np.any(self.rare_item_test_mask):
+            rare_rmse, rare_mae = self.compute_metrics(
+                self.test_ratings[self.rare_item_test_mask],
+                preds[self.rare_item_test_mask],
+            )
+            results["rare_item_rmse"] = rare_rmse
+            results["rare_item_mae"] = rare_mae
+
+        return results
 
     def evaluate_models(
         self,
         client_models: Dict[int, Any],
         global_item_factors: Optional[np.ndarray] = None,
         is_local_only: bool = False,
+        global_item_biases: Optional[np.ndarray] = None,
     ) -> Dict[str, float]:
         """
         Evaluate all 4 clients, global test performance, and Cold-Start / Rare-Item RMSE.
@@ -288,13 +349,34 @@ class Evaluator:
 
             if global_item_factors is not None and not is_local_only:
                 v_mat = global_item_factors
+            elif not is_local_only and hasattr(core_model, "get_global_item_factors"):
+                v_mat = core_model.get_global_item_factors()
+            elif hasattr(core_model, "get_item_factors"):
+                v_mat = core_model.get_item_factors()
+            elif hasattr(core_model, "_item_factors"):
+                v_mat = core_model._item_factors
             else:
-                if hasattr(core_model, "get_item_factors"):
-                    v_mat = core_model.get_item_factors()
-                elif hasattr(core_model, "_item_factors"):
-                    v_mat = core_model._item_factors
-                else:
-                    v_mat = global_item_factors
+                v_mat = global_item_factors
+
+            use_biases = bool(getattr(core_model, "use_biases", False))
+            g_bias = 0.0
+            u_biases: Optional[np.ndarray] = None
+            i_biases: Optional[np.ndarray] = None
+            if use_biases:
+                g_bias = float(getattr(core_model, "_global_bias", 0.0))
+                if hasattr(core_model, "get_user_biases_for_testing"):
+                    u_biases = core_model.get_user_biases_for_testing()
+                elif hasattr(core_model, "_user_biases"):
+                    u_biases = core_model._user_biases
+
+                if global_item_biases is not None and not is_local_only:
+                    i_biases = global_item_biases
+                elif not is_local_only and hasattr(core_model, "get_global_item_biases"):
+                    i_biases = core_model.get_global_item_biases()
+                elif hasattr(core_model, "get_item_biases"):
+                    i_biases = core_model.get_item_biases()
+                elif hasattr(core_model, "_item_biases"):
+                    i_biases = core_model._item_biases
 
             preds_k = self.predict_client_partition(
                 client_id=cid,
@@ -303,6 +385,9 @@ class Evaluator:
                 fallback_mode=fallback,
                 user_community_bias=uc_bias,
                 item_comm_idx=item_comm,
+                global_bias=g_bias,
+                user_biases=u_biases,
+                item_biases=i_biases,
             )
 
             indices_k = self.client_test_indices[cid]

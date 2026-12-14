@@ -16,6 +16,8 @@ Collaborative Filtering (Fed-LCCF) prototype:
    - Client 4: 7% = 5,600 ratings (cold-start heavy, ~50% unobserved items)
    - Guaranteed user-disjoint partitioning to protect user factor privacy.
 7. Generates indexed SQLite databases (client_1.db .. client_4.db) with WAL mode.
+8. Partitions the 20,000 test ratings into user-aligned per-client test databases
+   (client_1_test.db .. client_4_test.db) with identical schema, indexes, and WAL mode.
 """
 
 import argparse
@@ -279,6 +281,54 @@ def partition_train_non_iid(
     return client_dfs
 
 
+def partition_test_by_client(
+    test_df: pd.DataFrame,
+    client_dfs: Dict[int, pd.DataFrame],
+) -> Dict[int, pd.DataFrame]:
+    """
+    Partition test_df into per-client test DataFrames aligned strictly with each
+    client's assigned user_ids from client_dfs.
+    """
+    client_test_dfs: Dict[int, pd.DataFrame] = {}
+    assigned_user_sets: List[set] = []
+
+    for client_id in range(1, 5):
+        train_users = set(int(u) for u in client_dfs[client_id]["user_id"].unique())
+        assigned_user_sets.append(train_users)
+
+        client_test = test_df[test_df["user_id"].isin(train_users)].copy()
+        client_test = client_test.sort_values(["user_id", "timestamp"]).reset_index(drop=True)
+
+        test_users = set(int(u) for u in client_test["user_id"].unique())
+        if test_users != train_users:
+            raise ValueError(
+                f"Client {client_id} test user set mismatch: "
+                f"missing={len(train_users - test_users)}, extra={len(test_users - train_users)}"
+            )
+
+        logger.info(
+            "Client %d test split: %d users, %d ratings",
+            client_id, len(test_users), len(client_test),
+        )
+        client_test_dfs[client_id] = client_test
+
+    for i in range(4):
+        for j in range(i + 1, 4):
+            overlap = assigned_user_sets[i].intersection(assigned_user_sets[j])
+            if overlap:
+                raise ValueError(
+                    f"User overlap detected in test split between Client {i+1} and Client {j+1}: {overlap}"
+                )
+
+    total_test_rows = sum(len(df) for df in client_test_dfs.values())
+    if total_test_rows != len(test_df):
+        raise ValueError(
+            f"Per-client test row sum {total_test_rows} != global test set size {len(test_df)}"
+        )
+
+    return client_test_dfs
+
+
 def create_sqlite_db(df: pd.DataFrame, db_path: Path) -> None:
     """
     Creates an optimized SQLite database containing the ratings table,
@@ -401,6 +451,13 @@ def run_pipeline(raw_dir: Path, output_dir: Path, seed: int = 42) -> None:
         create_sqlite_db(client_dfs[client_id], db_path)
         verify_database_query_plans(db_path)
 
+    # 7. Partition & Create Per-Client Test SQLite Databases
+    client_test_dfs = partition_test_by_client(test_df, client_dfs)
+    for client_id in range(1, 5):
+        test_client_db_path = output_dir / f"client_{client_id}_test.db"
+        create_sqlite_db(client_test_dfs[client_id], test_client_db_path)
+        verify_database_query_plans(test_client_db_path)
+
     logger.info("=== Fed-LCCF Data Preparation Completed Successfully ===")
     logger.info("Outputs:")
     logger.info("  - %s (%d items)", item_mapping_path, len(df_items))
@@ -409,6 +466,9 @@ def run_pipeline(raw_dir: Path, output_dir: Path, seed: int = 42) -> None:
     for client_id in range(1, 5):
         p = output_dir / f"client_{client_id}.db"
         logger.info("  - %s (%d rows)", p, len(client_dfs[client_id]))
+    for client_id in range(1, 5):
+        p = output_dir / f"client_{client_id}_test.db"
+        logger.info("  - %s (%d rows)", p, len(client_test_dfs[client_id]))
 
 
 def parse_args(args=None):
